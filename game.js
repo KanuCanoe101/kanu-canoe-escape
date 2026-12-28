@@ -132,7 +132,7 @@
   // ------------------------------------------------------------------ boss fights
   // Each biome ends with a boss level (cave: Slime King, mountain: Boulder Golem, sky: Storm Owl).
   // The arena is a walled room with a flat floor and a few ledges that climb to the lightning lantern on
-  // the top ledge. Each boss has 6-8 hit points and two phases: at half health it gets enraged and
+  // the top ledge. Each boss has 6-10 hit points and two phases: at half health it gets enraged and
   // attacks faster with extra moves. A boss flashes bright just before each attack, is hurt by Kanu's
   // lightning bolts at any time, and can be stomped (jump on it) only while it is resting: after a hop
   // or spit (Slime King), dizzy after a slam or charge (Boulder Golem), or tired after a dive (Storm
@@ -145,7 +145,7 @@
     slime: { name: "Slime King",    sheet: "bossSlime", anchor: "feet",   padBottom: 0, hp: 8, box: { w: 78, h: 58, top: 58 } },
     // the golem's hit box stops a little below the top of his sprite, so Kanu is safe on a low ledge (top y = 576)
     golem: { name: "Boulder Golem", sheet: "bossGolem", anchor: "feet",   padBottom: 8, hp: 6, box: { w: 86, h: 90, top: 90 } },
-    owl:   { name: "Storm Owl",     sheet: "bossOwl",   anchor: "center", padBottom: 0, hp: 8, box: { w: 84, h: 62, top: 28 } },
+    owl:   { name: "Storm Owl",     sheet: "bossOwl",   anchor: "center", padBottom: 0, hp: 10, box: { w: 84, h: 62, top: 28 } },
   };
   // hand-built boss arenas: [row, col, width] ledges. Each step up is 5 rows (a double jump) and a short
   // hop across, with the lantern ledge in the middle so the bear can always get lightning back.
@@ -2441,9 +2441,10 @@
 
   // Storm Owl (sky): circles the arena, flashing before each attack. The flying owl is out of reach: only
   // its dive and its tired low hover can touch Kanu. Dive swoops at Kanu and leaves it tired hovering low
-  // (the moment to jump on its back). Thunder calls lightning bolts near the bear's column (watch the
-  // warning columns and step out of them). Phase 2: faster, double dives, 5 bolts and a volley of three
-  // feathers.
+  // for a short moment (the time to jump on its back). Thunder calls lightning bolts: the first bolt aims
+  // at Kanu's column and the rest ring that column (watch the warning columns and step out of them).
+  // Feathers fly at Kanu in a quick volley. Phase 2: faster, double dives, 6 bolts, five faster feathers,
+  // and shorter rests.
   function updateOwl(b) {
     const p2 = b.phase === 2;
     const minX = AX0 + 70, maxX = AX1 - 70;
@@ -2452,13 +2453,13 @@
       case "enter": {
         if (b.cue === 0 && b.t >= 0.3) { b.cue = 1; sfx("owlScreech"); }
         b.y += (b.homeY - b.y) * 0.06;
-        if (b.t >= 1.0) { b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.8 : 1.35; b.flapT = 0; b.pat = 0; }
+        if (b.t >= 1.0) { b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.65 : 1.0; b.flapT = 0; b.pat = 0; }
         break;
       }
       case "fly": {
         // circles the arena left and right (it does not sit over Kanu), so the ledges stay safe to stand on
         if (!b.patrolDir) b.patrolDir = p.x >= b.x ? 1 : -1;
-        b.x += b.patrolDir * (p2 ? 2.0 : 1.5);
+        b.x += b.patrolDir * (p2 ? 2.2 : 1.6);
         if (b.x >= maxX) { b.x = maxX; b.patrolDir = -1; }
         else if (b.x <= minX) { b.x = minX; b.patrolDir = 1; }
         const ty = b.homeY + Math.sin(b.t * 2.4) * 10;
@@ -2468,10 +2469,10 @@
         if (b.flapT >= 0.32) { b.flapT = 0; sfx("owlFlap"); }
         if (b.t >= b.flyDur) {
           // pick the next attack here so the flash can already show where a dive will land
-          const pat = p2 ? ["dive", "dive", "thunder", "feathers", "dive", "thunder"] : ["dive", "thunder", "dive"];
+          const pat = p2 ? ["dive", "dive", "thunder", "feathers", "dive", "thunder", "feathers", "dive"] : ["dive", "thunder", "dive", "feathers"];
           b.nextAct = pat[b.pat % pat.length]; b.pat++;
           if (b.nextAct === "dive") { b.tx = clamp(p.x, AX0 + 44, AX1 - 44); b.ty = clamp(p.y - 34, 430, GROUND_Y - 34); }
-          b.state = "flash"; b.t = 0; b.flashDur = p2 ? 0.3 : 0.42; sfx("owlScreech");
+          b.state = "flash"; b.t = 0; b.flashDur = p2 ? 0.26 : 0.36; sfx("owlScreech");
         }
         break;
       }
@@ -2483,12 +2484,12 @@
           const act = b.nextAct || "dive"; b.nextAct = "";
           b.state = act; b.t = 0;
           if (act === "dive") {
-            b.spd = p2 ? 8.4 : 7.2; b.vx = 0; b.vy = 0;
+            b.spd = p2 ? 9.0 : 7.6; b.vx = 0; b.vy = 0;
             sfx("owlDive");
           } else if (act === "thunder") {
-            b.strikes = p2 ? 5 : 3; b.strikeI = 0; b.strikeT = 0.18; b.tx = clamp(p.x, 430, 850); b.ty = topY;
+            b.strikes = p2 ? 6 : 4; b.strikeI = 0; b.strikeT = 0.18; b.tx = clamp(p.x, 430, 850); b.ty = topY;
           } else {
-            b.featN = 3; b.featI = 0; b.featT = 0.12; b.tx = clamp(p.x, minX, maxX); b.ty = topY + 10;
+            b.featN = p2 ? 5 : 3; b.featI = 0; b.featT = 0.12; b.tx = clamp(p.x, minX, maxX); b.ty = topY + 10;
           }
         }
         break;
@@ -2496,7 +2497,7 @@
       case "dive": {
         // first it swoops sideways high above the ledges to Kanu's column, then it drops straight down that
         // column (the purple ground marker shows the whole hit column, so a dive near a wall is easy to read)
-        const spd = b.spd || 7.2;
+        const spd = b.spd || 7.6;
         if (b.y < 436 && Math.abs(b.tx - b.x) > 4) {
           b.y += (380 - b.y) * 0.2;
           b.x += Math.sign(b.tx - b.x) * Math.min(Math.abs(b.tx - b.x), spd);
@@ -2507,7 +2508,7 @@
         b.x = clamp(b.x, AX0 + 44, AX1 - 44);
         if (Math.floor(b.t * 30) % 2 === 0) burst(b.x, b.y + 10, 1, ["#c9a6ff", "#8a6fc0"], 0.8);
         if (b.y >= b.ty) {
-          b.state = "tired"; b.t = 0; b.tiredDur = p2 ? 1.1 : 1.5;
+          b.state = "tired"; b.t = 0; b.tiredDur = p2 ? 0.85 : 1.1;
           game.shake = Math.max(game.shake, 6);
           burst(b.x, GROUND_Y - 4, 12, ["#fff1c1", "#ffd9a8", "#c9a6ff"], 2.2);
           sfx("owlFlap");
@@ -2516,7 +2517,7 @@
       }
       case "tired": {
         const tx = clamp(p.x, minX, maxX);
-        b.x += (tx - b.x) * 0.014;
+        b.x += (tx - b.x) * 0.006; // drifts toward Kanu only slowly: go to it to stomp it while it is tired
         b.y += (GROUND_Y - 50 + Math.sin(b.t * 6) * 3 - b.y) * 0.2; // drops low and tired: jump on its back or shoot it!
         if (b.t >= b.tiredDur) { b.state = "rise"; b.t = 0; b.riseSy = b.y; b.flapT = 0; }
         break;
@@ -2526,7 +2527,7 @@
         b.y = b.riseSy + (b.homeY - b.riseSy) * (k * k * (3 - 2 * k));
         b.flapT += STEP;
         if (b.flapT >= 0.26) { b.flapT = 0; sfx("owlFlap"); }
-        if (k >= 1) { b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.65 : 1.2; }
+        if (k >= 1) { b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.5 : 0.9; }
         break;
       }
       case "thunder": {
@@ -2537,20 +2538,28 @@
         if (b.strikeT <= 0) {
           if (b.strikeI < b.strikes) {
             let sx;
-            if (b.strikeI === 0) sx = clamp(p.x, AX0 + 16, AX1 - 16); // the first bolt aims at Kanu's column
-            else {
-              // never right on Kanu: 90-190 px to one side, always on the side with room in the arena
-              sx = p.x + (Math.random() < 0.5 ? -1 : 1) * (90 + Math.floor(Math.random() * 3) * 50);
-              if (sx < AX0 + 20) sx = p.x + 90;
-              else if (sx > AX1 - 20) sx = p.x - 90;
+            if (b.strikeI === 0) {
+              // the first bolt aims at Kanu's column; that column is also the centre of the ring
+              sx = clamp(p.x, AX0 + 16, AX1 - 16);
+              b.ringX = sx; b.ringDir = Math.random() < 0.5 ? -1 : 1;
+            } else {
+              // the rest ring that column 90, 140 and 190 px out, alternating sides, always on the side with
+              // room in the arena: never right on Kanu (90+ px away), but running away can carry Kanu into
+              // the next column
+              const k = b.strikeI - 1;
+              const side = (k % 2 === 0 ? 1 : -1) * b.ringDir;
+              const dist = 90 + (k % 3) * 50;
+              sx = b.ringX + side * dist;
+              if (sx < AX0 + 20 || sx > AX1 - 20 || Math.abs(sx - p.x) < 90) sx = b.ringX - side * dist;
               sx = clamp(sx, AX0 + 20, AX1 - 20);
+              if (Math.abs(sx - p.x) < 90) sx = clamp(p.x + (p.x < (AX0 + AX1) / 2 ? 90 : -90), AX0 + 20, AX1 - 20);
             }
-            spawnBossShot({ kind: "strike", x: sx, state: "warn", warn: p2 ? 0.5 : 0.68, hit: 0.2 });
+            spawnBossShot({ kind: "strike", x: sx, state: "warn", warn: p2 ? 0.44 : 0.6, hit: 0.2 });
             sfx("thunderWarn");
             b.strikeI++;
-            b.strikeT = p2 ? 0.32 : 0.5;
+            b.strikeT = p2 ? 0.28 : 0.42;
           } else {
-            b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.6 : 1.0; b.flapT = 0;
+            b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.45 : 0.8; b.flapT = 0;
           }
         }
         break;
@@ -2561,11 +2570,11 @@
         if (b.featT <= 0) {
           if (b.featI < b.featN) {
             const dx = p.x - b.x, dy = (p.y - 20) - b.y, L = Math.hypot(dx, dy) || 1;
-            const sp = 3.9, off = b.featI - (b.featN - 1) / 2;
+            const sp = p2 ? 4.4 : 3.6, off = b.featI - (b.featN - 1) / 2;
             spawnBossShot({ kind: "feather", x: b.x + off * 14, y: b.y + 10, vx: (dx / L) * sp + off * 0.55, vy: (dy / L) * sp, life: 3.4 });
             sfx("featherShot");
-            b.featI++; b.featT = 0.26;
-          } else { b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.55 : 0.95; b.flapT = 0; }
+            b.featI++; b.featT = p2 ? 0.22 : 0.24;
+          } else { b.state = "fly"; b.t = 0; b.flyDur = p2 ? 0.45 : 0.8; b.flapT = 0; }
         }
         break;
       }
