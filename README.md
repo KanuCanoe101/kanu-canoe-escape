@@ -4,6 +4,8 @@ A 2D pixel platformer in your browser. Help Kanu the bear regain his power and g
 
 **Play now: https://kanucanoe101.github.io/kanu-canoe-escape/**
 
+This repository holds the game itself: `index.html`, `game.js` and the sprite images. GitHub Pages serves these files directly, so there is no other site or build step in between. To update the game, change the files in this repository. GitHub Pages rebuilds the site by itself in about a minute.
+
 - 13 levels, from deep caves to the mountains, the treetops and the sky nest
 - 3 boss fights: Slime King, Boulder Golem and Storm Owl
 - Collect 10 coins in a level to make a rainbow gem appear
@@ -18,6 +20,9 @@ A 2D pixel platformer in your browser. Help Kanu the bear regain his power and g
 - F: lightning bolt (after you take a lantern)
 - Esc or P: pause
 
-## How this page is published
+## Files
 
-This repository holds the publishing workflow. On every push, GitHub Actions copies the game files from the published game page and deploys them to GitHub Pages (see `.github/workflows/pages.yml`). To refresh this copy after the game changes, open the **Actions** tab and run **Publish the game to GitHub Pages**.
+- `index.html`: the page
+- `game.js`: the whole game
+- `kanu_*.png`, `boss_*.png`: Kanu's sprites and the boss pictures
+- `card.png`, `favicon.png`: the link preview picture and the browser tab icon

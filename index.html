@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Kanu Canoe Escape</title>
+<meta name="description" content="The Kanu Canoe Escape: a 2D pixel platformer in your browser. 13 levels, 3 boss fights. Help Kanu regain his power and get home!">
+<meta name="theme-color" content="#151226">
+<link rel="icon" type="image/png" href="favicon.png">
+<!-- link preview card when the link is shared in a chat or on social media (the GitHub Pages copy uses its own address) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="The Kanu Canoe Escape">
+<meta property="og:title" content="The Kanu Canoe Escape">
+<meta property="og:description" content="A 2D pixel platformer in your browser: 13 levels, 3 boss fights. Help Kanu regain his power and get home!">
+<meta property="og:url" content="https://kanucanoe101.github.io/kanu-canoe-escape/">
+<meta property="og:image" content="https://kanucanoe101.github.io/kanu-canoe-escape/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The title screen of The Kanu Canoe Escape: Kanu the bear under a night sky with a moon">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The Kanu Canoe Escape">
+<meta name="twitter:description" content="A 2D pixel platformer in your browser: 13 levels, 3 boss fights. Help Kanu regain his power and get home!">
+<meta name="twitter:image" content="https://kanucanoe101.github.io/kanu-canoe-escape/card.png">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #0b0913;
+    overflow: hidden;
+    font-family: system-ui, sans-serif;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #wrap {
+    position: relative;
+    line-height: 0;
+  }
+  #game {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    width: min(100vw, calc(100vh * 640 / 352));
+    height: auto;
+    background: #151226;
+    display: block;
+  }
+  #err {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: #ffb3b3;
+    background: #151226;
+    font-size: 14px;
+    padding: 16px;
+    text-align: center;
+    line-height: 1.4;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="640" height="352"></canvas>
+  <div id="err"></div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
