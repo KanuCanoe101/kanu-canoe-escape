@@ -523,11 +523,17 @@
       if (e.code === "ArrowRight" || e.code === "KeyD") press.menuRight = true;
       if (e.code === "Escape" || e.code === "Backspace") press.back = true;
       if (e.code === "KeyP") press.pause = true;
+      if (e.code === "KeyM") toggleMute(); // sound on / off
     }
     keys.add(e.code);
   });
   window.addEventListener("keyup", (e) => keys.delete(e.code));
-  window.addEventListener("blur", () => keys.clear());
+  // losing focus (switching tabs or apps) releases the keys and pauses a running level
+  function autoPause() {
+    if (game.state === "play") pauseGame();
+  }
+  window.addEventListener("blur", () => { keys.clear(); autoPause(); });
+  if (document.addEventListener) document.addEventListener("visibilitychange", () => { if (document.hidden) { keys.clear(); autoPause(); } });
 
   // gamepad support: a plugged-in controller is polled each tick. A jump (A), dash (X / LB / RB),
   // bolt (Y), Start (pause), B (back) and the d-pad or left stick become the same press flags and held
@@ -557,11 +563,57 @@
     pad.held.jump = s.jump; pad.held.down = s.down; pad.held.left = s.left; pad.held.right = s.right;
   }
 
-  function jumpHeld() { return JUMP_KEYS.some((k) => keys.has(k)) || pad.held.jump; }
-  function downHeld() { return keys.has("ArrowDown") || keys.has("KeyS") || pad.held.down; }
+  // ------------------------------------------------------------------ touch controls (phones and tablets)
+  // The on-screen buttons show up on touch screens, or after the first touch. They feed the same held
+  // flags and press edges as the keyboard and gamepad, so the game logic itself does not change.
+  let touchMode = false;
+  try { if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) touchMode = true; } catch (e) {}
+  const touch = { left: false, right: false, down: false, jump: false }; // buttons held right now
+  const touchPtr = {}; // pointer id -> button name, while a finger holds a button
+  const TOUCH_BTN = { // rectangles in view pixels (640 x 352)
+    left:  { x: 24,  y: 272, w: 60, h: 62 },
+    right: { x: 90,  y: 272, w: 60, h: 62 },
+    down:  { x: 60,  y: 222, w: 54, h: 46 },
+    jump:  { x: 556, y: 262, w: 74, h: 76 },
+    dash:  { x: 496, y: 292, w: 56, h: 56 },
+    bolt:  { x: 498, y: 232, w: 50, h: 52 },
+  };
+  function touchHit(pos) {
+    for (const name of ["jump", "dash", "bolt", "down", "left", "right"]) {
+      if (name === "dash" && !game.hasDash) continue;
+      if (name === "bolt" && !game.hasLightning) continue;
+      if (inRect(pos, TOUCH_BTN[name], 4)) return name;
+    }
+    return "";
+  }
+  function touchPress(e, pos) {
+    const name = touchHit(pos);
+    if (!name) return;
+    touchPtr[e.pointerId] = name;
+    if (name === "jump") { touch.jump = true; press.jump = true; }
+    else if (name === "dash") press.dash = true;
+    else if (name === "bolt") press.bolt = true;
+    else touch[name] = true; // left / right / down stay held while the finger is down
+    if (e.preventDefault) e.preventDefault();
+    try { if (typeof canvas.setPointerCapture === "function") canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  function touchRelease(e) {
+    const name = touchPtr[e.pointerId];
+    if (!name) return;
+    delete touchPtr[e.pointerId];
+    if (name === "jump") touch.jump = false;
+    else if (name === "left" || name === "right" || name === "down") touch[name] = false;
+  }
+  function touchClear() {
+    touch.left = touch.right = touch.down = touch.jump = false;
+    for (const id in touchPtr) delete touchPtr[id];
+  }
+
+  function jumpHeld() { return JUMP_KEYS.some((k) => keys.has(k)) || pad.held.jump || touch.jump; }
+  function downHeld() { return keys.has("ArrowDown") || keys.has("KeyS") || pad.held.down || touch.down; }
   function moveInput() {
-    const l = keys.has("ArrowLeft") || keys.has("KeyA") || pad.held.left;
-    const r = keys.has("ArrowRight") || keys.has("KeyD") || pad.held.right;
+    const l = keys.has("ArrowLeft") || keys.has("KeyA") || pad.held.left || touch.left;
+    const r = keys.has("ArrowRight") || keys.has("KeyD") || pad.held.right || touch.right;
     return (r ? 1 : 0) - (l ? 1 : 0);
   }
 
@@ -589,7 +641,7 @@
   // ------------------------------------------------------------------ sound: 8-bit chiptune with Web Audio (no audio files)
   const audio = {
     ctx: null, master: null, limiter: null, musicBus: null, sfxBus: null, noiseBuf: null,
-    musicVol: 0.6, sfxVol: 0.8,
+    musicVol: 0.6, sfxVol: 0.8, muted: false, // muted = master mute (the speaker button or the M key)
     musicOn: false, musicPaused: false, nextTime: 0, stepIdx: 0, timer: null, theme: "cave",
     introBus: null, // own bus for the opening cutscene score
     outroBus: null, // own bus for the ending cutscene score
@@ -603,7 +655,8 @@
     const c = new AC();
     audio.ctx = c;
     audio.master = c.createGain();
-    audio.master.gain.value = 0.85;
+    try { audio.muted = localStorage.getItem("kanu_muted") === "1"; } catch (e) { /* default: sound on */ }
+    audio.master.gain.value = audio.muted ? 0 : 0.85;
     // soft limiter on the master: stacked sounds never crackle
     const lim = c.createDynamicsCompressor();
     lim.threshold.value = -10; lim.knee.value = 6; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.12;
@@ -652,6 +705,18 @@
     audio.sfxVol = clamp(v, 0, 1);
     if (audio.sfxBus && audio.ctx) audio.sfxBus.gain.setTargetAtTime(audio.sfxVol, audio.ctx.currentTime, 0.03);
     if (!quiet) try { localStorage.setItem("kanu_sfx_vol", String(audio.sfxVol)); } catch (e) {}
+  }
+  // master mute: everything goes quiet, the volume settings stay as they are
+  function setMuted(on, quiet) {
+    audio.muted = !!on;
+    if (audio.master && audio.ctx) audio.master.gain.setTargetAtTime(audio.muted ? 0 : 0.85, audio.ctx.currentTime, 0.03);
+    if (!quiet) try { localStorage.setItem("kanu_muted", audio.muted ? "1" : "0"); } catch (e) {}
+  }
+  function toggleMute() {
+    unlockAudio(); // make sure the sound system exists before flipping the switch
+    setMuted(!audio.muted);
+    if (!audio.muted) sfx("volTick");
+    if (game.state === "play") toast(audio.muted ? "Sound off" : "Sound on", 1.2);
   }
   // one synth note: wave type, volume, optional frequency sweep, optional start time
   function beep(freq, dur, o) {
@@ -1267,6 +1332,7 @@
   function pauseGame() {
     game.state = "pause";
     menu.sel = 0;
+    touchClear();
     setMusicPaused(true);
     sfx("menuConfirm");
     press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
@@ -1316,9 +1382,35 @@
     { x: UI.music.x, y: UI.music.y - 10, w: UI.music.w, h: UI.music.h + 20 },
     { x: UI.sfx.x, y: UI.sfx.y - 10, w: UI.sfx.w, h: UI.sfx.h + 20 },
   ];
-    canvas.addEventListener("pointerdown", (e) => {
+  // HUD buttons at the top right, under the coins and gem counter: sound on/off, fullscreen, pause (touch screens)
+  const HUD_BTN = {
+    mute: { x: VIEW_W - 32, y: 44, w: 24, h: 24 },
+    full: { x: VIEW_W - 58, y: 44, w: 24, h: 24 },
+    pause: { x: VIEW_W - 84, y: 44, w: 24, h: 24 },
+  };
+  const wrapEl = document.getElementById("wrap");
+  function fullscreenOn() { return !!(document.fullscreenElement && document.fullscreenElement === wrapEl); }
+  function fullscreenAvailable() { return !!(document.fullscreenEnabled && wrapEl && typeof wrapEl.requestFullscreen === "function"); }
+  function toggleFullscreen() {
+    if (!fullscreenAvailable()) return;
+    try {
+      if (document.fullscreenElement) { const r = document.exitFullscreen && document.exitFullscreen(); if (r && r.catch) r.catch(() => {}); }
+      else { const r = wrapEl.requestFullscreen(); if (r && r.catch) r.catch(() => {}); }
+    } catch (e) { /* fullscreen was refused */ }
+  }
+  canvas.addEventListener("pointerdown", (e) => {
     unlockAudio();
     const pos = pointerPos(e);
+    if (e.pointerType === "touch") touchMode = true; // the first touch turns the on-screen buttons on
+    if (game.state === "play") {
+      // the small HUD buttons and the touch controls; a mouse click on the level itself does nothing
+      if (inRect(pos, HUD_BTN.mute, 4)) { toggleMute(); return; }
+      if (fullscreenAvailable() && inRect(pos, HUD_BTN.full, 4)) { toggleFullscreen(); return; }
+      if (touchMode && inRect(pos, HUD_BTN.pause, 4)) { pauseGame(); return; }
+      if (touchMode) touchPress(e, pos);
+      return;
+    }
+    if (game.state === "faint") { press.confirm = true; return; } // a click or tap skips the wait
     menu.down = true;
     if (game.state === "title") {
       if (savedRun) {
@@ -1337,6 +1429,12 @@
     }
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (game.state === "play") {
+      const pos = pointerPos(e);
+      const over = inRect(pos, HUD_BTN.mute, 4) || (fullscreenAvailable() && inRect(pos, HUD_BTN.full, 4)) || (touchMode && inRect(pos, HUD_BTN.pause, 4));
+      canvas.style.cursor = over && e.pointerType !== "touch" ? "pointer" : "default";
+      return;
+    }
     if (game.state !== "title" && game.state !== "pause" && game.state !== "options") return;
     const pos = pointerPos(e);
     if (game.state === "title") {
@@ -1373,8 +1471,8 @@
     else if (i === 2) { game.optionsFrom = "pause"; game.state = "options"; menu.sel = 0; sfx("menuConfirm"); }
     else if (i === 3) { sfx("menuBack"); returnToTitle(); }
   }
-  window.addEventListener("pointerup", () => { menu.down = false; menu.drag = -1; });
-  window.addEventListener("pointercancel", () => { menu.down = false; menu.drag = -1; });
+  window.addEventListener("pointerup", (e) => { menu.down = false; menu.drag = -1; touchRelease(e); });
+  window.addEventListener("pointercancel", (e) => { menu.down = false; menu.drag = -1; touchRelease(e); });
 
   function drawButton(g, r, label, active, fs) {
     g.fillStyle = active ? "#ffd166" : "rgba(18,14,30,0.85)";
@@ -1806,6 +1904,7 @@
     press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
     press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
     keys.clear();
+    touchClear();
     stopOutroScore();
     setMusicPaused(false);
     game.state = "title";
@@ -3889,8 +3988,8 @@
       g.fillText(game.toast.text, VIEW_W / 2, 44);
     }
 
-    // control hint
-    if (game.hintT > 0) {
+    // control hint (keyboard and gamepad wording; on touch screens the buttons are on screen instead)
+    if (game.hintT > 0 && !touchMode) {
       g.globalAlpha = Math.min(1, game.hintT);
       g.fillStyle = "rgba(16,12,26,0.72)";
       g.fillRect(0, VIEW_H - 22, VIEW_W, 22);
@@ -3900,6 +3999,96 @@
       g.fillText("A/D: move   Space: jump x2   S/↓: duck (hold = drop)   Shift: dash   F: lightning   Esc: pause", VIEW_W / 2, VIEW_H - 10);
       g.globalAlpha = 1;
     }
+  }
+
+  // top-right HUD buttons: sound on/off, fullscreen, and pause on touch screens
+  function drawHudButtons(g) {
+    const frame = (r, active) => {
+      g.fillStyle = active ? "rgba(255,209,102,0.28)" : "rgba(20,16,30,0.55)";
+      g.fillRect(r.x, r.y, r.w, r.h);
+      g.fillStyle = active ? "#ffd166" : "rgba(255,255,255,0.22)";
+      g.fillRect(r.x, r.y, r.w, 1); g.fillRect(r.x, r.y + r.h - 1, r.w, 1);
+      g.fillRect(r.x, r.y, 1, r.h); g.fillRect(r.x + r.w - 1, r.y, 1, r.h);
+    };
+    // speaker: waves when sound is on, a red X when muted
+    {
+      const r = HUD_BTN.mute;
+      frame(r, false);
+      const cx = r.x + 5, cy = r.y + 12;
+      g.fillStyle = audio.muted ? "#8c7fa6" : "#eafff9";
+      g.fillRect(cx, cy - 2, 3, 5);
+      g.fillRect(cx + 3, cy - 4, 2, 9);
+      g.fillRect(cx + 5, cy - 2, 2, 5);
+      if (audio.muted) {
+        g.fillStyle = "#ff8f8f";
+        const xx = cx + 9, yy = cy - 5;
+        g.fillRect(xx, yy, 2, 2); g.fillRect(xx + 2, yy + 2, 2, 2); g.fillRect(xx + 4, yy + 4, 2, 2);
+        g.fillRect(xx + 4, yy, 2, 2); g.fillRect(xx + 2, yy + 2, 2, 2); g.fillRect(xx, yy + 4, 2, 2);
+      } else {
+        g.fillStyle = "#5fdfc3";
+        g.fillRect(cx + 9, cy - 2, 2, 5);
+        g.fillRect(cx + 11, cy - 4, 2, 9);
+      }
+    }
+    // fullscreen: four corner brackets, pointing out to enter and in to leave
+    if (fullscreenAvailable()) {
+      const r = HUD_BTN.full, on = fullscreenOn();
+      frame(r, on);
+      g.fillStyle = "#eafff9";
+      const x0 = r.x + 5, y0 = r.y + 5, x1 = r.x + r.w - 7, y1 = r.y + r.h - 7; // 12 x 12 corner box
+      if (!on) {
+        g.fillRect(x0, y0, 4, 1); g.fillRect(x0, y0, 1, 4);
+        g.fillRect(x1 - 3, y0, 4, 1); g.fillRect(x1, y0, 1, 4);
+        g.fillRect(x0, y1, 4, 1); g.fillRect(x0, y1 - 3, 1, 4);
+        g.fillRect(x1 - 3, y1, 4, 1); g.fillRect(x1, y1 - 3, 1, 4);
+      } else {
+        g.fillRect(x0 + 1, y0 + 1, 4, 1); g.fillRect(x0 + 1, y0 + 1, 1, 4);
+        g.fillRect(x1 - 4, y0 + 1, 4, 1); g.fillRect(x1 - 1, y0 + 1, 1, 4);
+        g.fillRect(x0 + 1, y1 - 1, 4, 1); g.fillRect(x0 + 1, y1 - 4, 1, 4);
+        g.fillRect(x1 - 4, y1 - 1, 4, 1); g.fillRect(x1 - 1, y1 - 4, 1, 4);
+      }
+    }
+    // pause (touch screens only; keyboards and gamepads pause on their own)
+    if (touchMode) {
+      const r = HUD_BTN.pause;
+      frame(r, false);
+      g.fillStyle = "#eafff9";
+      g.fillRect(r.x + 8, r.y + 6, 3, 12);
+      g.fillRect(r.x + 14, r.y + 6, 3, 12);
+    }
+  }
+
+  // on-screen buttons for touch screens: move / duck on the left, jump / dash / bolt on the right
+  function drawTouchControls(g) {
+    const box = (r, active) => {
+      g.fillStyle = active ? "rgba(255,209,102,0.5)" : "rgba(20,16,30,0.42)";
+      g.fillRect(r.x, r.y, r.w, r.h);
+      g.fillStyle = active ? "#fff3c4" : "rgba(234,255,249,0.42)";
+      g.fillRect(r.x, r.y, r.w, 2); g.fillRect(r.x, r.y + r.h - 2, r.w, 2);
+      g.fillRect(r.x, r.y, 2, r.h); g.fillRect(r.x + r.w - 2, r.y, 2, r.h);
+    };
+    const label = (r, text, active) => {
+      g.fillStyle = active ? "#1a1426" : "rgba(234,255,249,0.92)";
+      g.font = 'bold 10px "Courier New", monospace';
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(text, r.x + r.w / 2, r.y + r.h / 2 + 1);
+    };
+    const arrow = (r, dir, active) => {
+      const cx = Math.round(r.x + r.w / 2), cy = Math.round(r.y + r.h / 2);
+      g.fillStyle = active ? "#1a1426" : "rgba(234,255,249,0.92)";
+      for (let i = 0; i < 7; i++) {
+        if (dir === "left") g.fillRect(cx - 6 + i, cy - i, 2, 2 * i + 1);
+        else if (dir === "right") g.fillRect(cx + 4 - i, cy - i, 2, 2 * i + 1);
+        else g.fillRect(cx - i, cy - 5 + i, 2 * i + 1, 2);
+      }
+    };
+    const L = TOUCH_BTN.left, R = TOUCH_BTN.right, D = TOUCH_BTN.down, J = TOUCH_BTN.jump;
+    box(L, touch.left); arrow(L, "left", touch.left);
+    box(R, touch.right); arrow(R, "right", touch.right);
+    box(D, touch.down); arrow(D, "down", touch.down);
+    box(J, touch.jump); label(J, "JUMP", touch.jump);
+    if (game.hasDash) { box(TOUCH_BTN.dash, false); label(TOUCH_BTN.dash, "DASH", false); }
+    if (game.hasLightning) { box(TOUCH_BTN.bolt, false); label(TOUCH_BTN.bolt, "BOLT", false); }
   }
 
   function drawOverlay(g) {
@@ -4443,6 +4632,10 @@
     g.restore();
 
     drawHUD(g);
+    if (game.state === "play") {
+      drawHudButtons(g);
+      if (touchMode) drawTouchControls(g);
+    }
     drawOverlay(g);
     if (game.state === "pause") drawPause(g);
     else if (game.state === "options") drawOptions(g);
@@ -4498,6 +4691,8 @@
     get bossShots() { return bossShots; },
     menu, audio, UI, SFX, sfx, unlockAudio, setMusicVol, setSfxVol, setSlider, startNewGame, startMusic,
     continueGame, clearSave, writeSave, readSave, get savedRun() { return savedRun; },
+    setMuted, toggleMute, toggleFullscreen, fullscreenAvailable, autoPause, touchPress, touchRelease, touchHit, touchClear,
+    HUD_BTN, TOUCH_BTN, touch, get touchMode() { return touchMode; }, set touchMode(v) { touchMode = !!v; },
     pauseGame, resumeGame, restartLevelFromPause, setMusicPaused, startIntro, startFinale, startOutroScore, setMusicTheme,
     playMusicStep, musicStepDur, MUSIC_VARIANTS,
     get bolts() { return bolts; },
