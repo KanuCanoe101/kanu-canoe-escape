@@ -1136,8 +1136,10 @@
 
   // ------------------------------------------------------------------ title screen + options menu
   const UI = {
-    start: { x: 244, y: 190, w: 152, h: 34 },
-    options: { x: 258, y: 236, w: 124, h: 28 },
+    start: { x: 244, y: 186, w: 152, h: 34 },       // Start (no saved run) or Continue (saved run)
+    options: { x: 258, y: 236, w: 124, h: 28 },     // Options when there is no saved run (second row)
+    newGame: { x: 258, y: 228, w: 124, h: 26 },     // New Game when a saved run exists (second row)
+    titleOptions: { x: 258, y: 260, w: 124, h: 26 }, // Options when a saved run exists (third row)
     panel: { x: 150, y: 40, w: 340, h: 246 },
     music: { x: 206, y: 140, w: 224, h: 10 },
     sfx: { x: 206, y: 186, w: 224, h: 10 },
@@ -1153,8 +1155,34 @@
   const PAUSE_BUTTONS = [UI.pause.resume, UI.pause.restart, UI.pause.options, UI.pause.title];
   const menu = { sel: 0, drag: -1, down: false };
 
+  // ------------------------------------------------------------------ saved run (progress)
+  // The run in progress is kept in localStorage, so "Continue" on the title screen resumes at the
+  // same level with the same rainbow gems and the Dash Claw. It survives closing the tab and fainting.
+  const SAVE_KEY = "kanu_save_v1";
+  let savedRun = null; // { level, gems, hasDash } or null when there is nothing to continue
+  function readSave() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || typeof s !== "object") return null;
+      const level = Math.floor(Number(s.level));
+      if (!(level >= 0 && level < LEVELS.length)) return null;
+      return { level, gems: clamp(Math.floor(Number(s.gems) || 0), 0, LEVELS.length), hasDash: !!s.hasDash };
+    } catch (e) { return null; }
+  }
+  function writeSave() {
+    savedRun = { level: clamp(game.level, 0, LEVELS.length - 1), gems: clamp(game.gems, 0, LEVELS.length), hasDash: !!game.hasDash };
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(savedRun)); } catch (e) {}
+  }
+  function clearSave() {
+    savedRun = null;
+    try { if (typeof localStorage.removeItem === "function") localStorage.removeItem(SAVE_KEY); } catch (e) {}
+  }
+
   function startNewGame(quiet) {
     press.jump = press.dash = press.bolt = press.confirm = false;
+    clearSave(); // a new run starts over and replaces the old save
     game.hp = game.maxHp;
     game.hasDash = false; game.hasLightning = false;
     game.dashTaken = false;
@@ -1167,6 +1195,23 @@
     setMusicPaused(false);
     if (!quiet) sfx("start");
     enterLevel(0);
+  }
+  // Continue: resume the saved run at its level, with its gems and the Dash Claw
+  function continueGame(quiet) {
+    if (!savedRun) return;
+    press.jump = press.dash = press.bolt = press.confirm = false;
+    game.hp = game.maxHp;
+    game.hasDash = !!savedRun.hasDash; game.dashTaken = !!savedRun.hasDash;
+    game.hasLightning = false;
+    game.gems = clamp(savedRun.gems | 0, 0, LEVELS.length);
+    game.lanternsGone = [];
+    game.state = "play";
+    canvas.style.cursor = "default";
+    stopIntroScore();
+    stopOutroScore();
+    setMusicPaused(false);
+    if (!quiet) sfx("start");
+    enterLevel(savedRun.level);
   }
   function setSlider(which, v) {
     const before = which === 0 ? audio.musicVol : audio.sfxVol;
@@ -1187,9 +1232,16 @@
       p.duck = false; p.hurtT = 0; p.invuln = 0; p.landLock = 0; p.facing = 1; p.dashT = 0; p.onGround = true;
     }
     if (game.state === "title") {
-      if (press.menuUp || press.menuDown) { menu.sel = 1 - menu.sel; sfx("menuMove"); }
+      const n = savedRun ? 3 : 2; // Continue / New Game / Options, or Start / Options
+      menu.sel = clamp(menu.sel, 0, n - 1);
+      if (press.menuUp) { menu.sel = (menu.sel + n - 1) % n; sfx("menuMove"); }
+      if (press.menuDown) { menu.sel = (menu.sel + 1) % n; sfx("menuMove"); }
       if (press.confirm) {
-        if (menu.sel === 0) startIntro();
+        if (savedRun) {
+          if (menu.sel === 0) continueGame();
+          else if (menu.sel === 1) startIntro();
+          else { game.optionsFrom = "title"; game.state = "options"; menu.sel = 0; sfx("menuConfirm"); }
+        } else if (menu.sel === 0) startIntro();
         else { game.optionsFrom = "title"; game.state = "options"; menu.sel = 0; sfx("menuConfirm"); }
       }
     } else {
@@ -1208,7 +1260,7 @@
   }
   function leaveOptions() {
     if (game.optionsFrom === "pause") { game.state = "pause"; menu.sel = 2; }
-    else { game.state = "title"; menu.sel = 1; }
+    else { game.state = "title"; menu.sel = savedRun ? 2 : 1; }
   }
 
   // in-game pause screen: Resume, Restart Level, Options (volumes), Return to Title
@@ -1269,8 +1321,12 @@
     const pos = pointerPos(e);
     menu.down = true;
     if (game.state === "title") {
-      if (inRect(pos, UI.start, 6)) { menu.sel = 0; startIntro(); }
-      else if (inRect(pos, UI.options, 6)) { menu.sel = 0; game.optionsFrom = "title"; game.state = "options"; sfx("menuConfirm"); }
+      if (savedRun) {
+        if (inRect(pos, UI.start, 6)) { menu.sel = 0; continueGame(); }
+        else if (inRect(pos, UI.newGame, 6)) { menu.sel = 1; startIntro(); }
+        else if (inRect(pos, UI.titleOptions, 6)) { menu.sel = 2; game.optionsFrom = "title"; game.state = "options"; sfx("menuConfirm"); }
+      } else if (inRect(pos, UI.start, 6)) { menu.sel = 0; startIntro(); }
+      else if (inRect(pos, UI.options, 6)) { menu.sel = 1; game.optionsFrom = "title"; game.state = "options"; sfx("menuConfirm"); }
     } else if (game.state === "pause") {
       const i = pauseHit(pos);
       if (i >= 0) { menu.sel = i; pausePick(i); }
@@ -1284,9 +1340,17 @@
     if (game.state !== "title" && game.state !== "pause" && game.state !== "options") return;
     const pos = pointerPos(e);
     if (game.state === "title") {
-      const onStart = inRect(pos, UI.start, 6), onOpt = inRect(pos, UI.options, 6);
-      if (!menu.down) { if (onStart) menu.sel = 0; else if (onOpt) menu.sel = 1; }
-      canvas.style.cursor = onStart || onOpt ? "pointer" : "default";
+      let hit = false;
+      if (savedRun) {
+        if (inRect(pos, UI.start, 6)) { if (!menu.down) menu.sel = 0; hit = true; }
+        else if (inRect(pos, UI.newGame, 6)) { if (!menu.down) menu.sel = 1; hit = true; }
+        else if (inRect(pos, UI.titleOptions, 6)) { if (!menu.down) menu.sel = 2; hit = true; }
+      } else {
+        const onStart = inRect(pos, UI.start, 6), onOpt = inRect(pos, UI.options, 6);
+        if (!menu.down) { if (onStart) menu.sel = 0; else if (onOpt) menu.sel = 1; }
+        hit = onStart || onOpt;
+      }
+      canvas.style.cursor = hit ? "pointer" : "default";
     } else if (game.state === "pause") {
       const i = pauseHit(pos);
       if (i >= 0 && !menu.down) menu.sel = i;
@@ -1485,11 +1549,22 @@
     if (game.state === "options") {
       drawOptions(g);
     } else {
-      drawButton(g, UI.start, "Start", menu.sel === 0, 17);
-      drawButton(g, UI.options, "Options", menu.sel === 1, 13);
+      if (savedRun) {
+        drawButton(g, UI.start, "Continue", menu.sel === 0, 17);
+        drawButton(g, UI.newGame, "New Game", menu.sel === 1, 13);
+        drawButton(g, UI.titleOptions, "Options", menu.sel === 2, 13);
+      } else {
+        drawButton(g, UI.start, "Start", menu.sel === 0, 17);
+        drawButton(g, UI.options, "Options", menu.sel === 1, 13);
+      }
       g.font = 'bold 9px "Courier New", monospace';
+      g.textAlign = "center";
+      if (savedRun) {
+        g.fillStyle = "#ffd166";
+        g.fillText("Continue at Level " + (savedRun.level + 1) + " - " + LEVELS[savedRun.level].name, 320, 152);
+      }
       g.fillStyle = "rgba(207,233,227,0.75)";
-      g.fillText("Up / Down: choose    Enter or Click: select", 320, 290);
+      g.fillText("Up / Down: choose    Enter or Click: select", 320, 292);
       g.fillStyle = "rgba(207,233,227,0.45)";
       g.fillText(LEVELS.length + " levels   10 coins + a rainbow gem each   double jump, duck, dash, lightning", 320, 338);
     }
@@ -1591,6 +1666,7 @@
     game.fade = 1;
     game.hintT = 4.5;
     toast("Level " + (idx + 1) + " - " + LEVELS[idx].name, 2.6);
+    if (game.state === "play") writeSave(); // remember the run for Continue
   }
 
   // camera aims at the bear, clamped to the level edges
@@ -1670,7 +1746,7 @@
     if (t >= FIN.upStart + 0.2) cue(6, "levelUp");
     if (t >= FIN.fadeStart) cue(7, "heart");
     if (t >= FIN.textStart) cue(8, "chime");
-    if (t >= FIN.end) returnToTitle();
+    if (t >= FIN.end) { clearSave(); returnToTitle(); } // game beaten: the next Start begins a fresh run
   }
 
   // ------------------------------------------------------------------ intro cutscene
@@ -2561,6 +2637,7 @@
       if (game.dashTaken) continue;
       if (Math.abs(p.x - pk.x) < 16 && Math.abs(p.y - 16 - pk.y) < 22) {
         game.hasDash = true; game.dashTaken = true; toast("Dash Claw!  Press Shift / X to dash", 3.2);
+        writeSave();
         burst(pk.x, pk.y, 18, ["#ffd166", "#a2f4e2", "#ffffff"], 2.2);
         sfx("ability");
       }
@@ -4309,6 +4386,7 @@
     if (game.state === "finale") { renderFinale(g); return; }
     if (game.state === "intro") { renderIntro(g); return; }
     if (game.state === "title" || (game.state === "options" && game.optionsFrom !== "pause")) { renderTitle(g); return; }
+    // (touch controls and the small HUD buttons are drawn later, after the HUD)
     const cx = Math.round(game.cam.x), cy = Math.round(game.cam.y);
     const t = game.time;
     // screen shake on a hit: short and sharp, dies down in a few frames; world only, HUD stays still
@@ -4392,9 +4470,10 @@
     }
     // the big Kanu picture for the ending cutscene; the game still starts if it is missing
     try { bigKanuImg = await loadImage("kanu_big_pixel.png"); } catch (e) { bigKanuImg = null; }
+    savedRun = readSave(); // a saved run puts "Continue" on the start screen
+    game.state = "title"; // the start screen comes first; Start begins a new run at level 1 (enterLevel must not save it)
     enterLevel(0);
     game.fade = 0;
-    game.state = "title"; // the start screen comes first; Start begins a new run at level 1
     menu.sel = 0;
     p.anim = "idle";
     p.animT = 0;
@@ -4418,6 +4497,7 @@
     game, p, lvl, enterLevel, buildLevelRows, buildBossRows, makeBoss, BOSS_DEF, LEVELS, THEMES, LAYOUTS,
     get bossShots() { return bossShots; },
     menu, audio, UI, SFX, sfx, unlockAudio, setMusicVol, setSfxVol, setSlider, startNewGame, startMusic,
+    continueGame, clearSave, writeSave, readSave, get savedRun() { return savedRun; },
     pauseGame, resumeGame, restartLevelFromPause, setMusicPaused, startIntro, startFinale, startOutroScore, setMusicTheme,
     playMusicStep, musicStepDur, MUSIC_VARIANTS,
     get bolts() { return bolts; },
