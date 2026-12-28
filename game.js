@@ -1637,6 +1637,17 @@
     g.fillText("Up / Down: row    Left / Right: change    Enter: select    Esc: back", VIEW_W / 2, pn.y + pn.h - 22);
     g.fillText("Gamepad: A jump  X dash  Y bolt  Start pause", VIEW_W / 2, pn.y + pn.h - 10);
   }
+  // the non-boss enemies on the right side of the title screen: all six kinds, facing the title, each in its
+  // own idle loop. Walkers stay on the ground and step, hop or squish in place; the flyers flap and bob in
+  // the air. speed slows the animation down from the gameplay speed, off staggers the loop.
+  const TITLE_FOES = [
+    { kind: "fox",   fly: false, x: 456, y: 300, dir: -1, speed: 0.50, off: 0.0 },
+    { kind: "slime", fly: false, x: 496, y: 300, dir: -1, speed: 0.62, off: 1.3 },
+    { kind: "bunny", fly: false, x: 538, y: 300, dir: -1, speed: 0.58, off: 0.6 },
+    { kind: "bear",  fly: false, x: 584, y: 300, dir: -1, speed: 0.50, off: 2.1 },
+    { kind: "bat",   fly: true,  x: 478, y: 234, dir: -1, speed: 0.52, off: 0.4, bob: 4, bobHz: 2.1 },
+    { kind: "bird",  fly: true,  x: 558, y: 248, dir: -1, speed: 0.55, off: 1.1, bob: 4, bobHz: 1.8 },
+  ];
   function renderTitle(g) {
     const t = game.time;
     // cozy dusk sky
@@ -1699,6 +1710,14 @@
     g.scale(2, 2);
     drawPlayer(g);
     g.restore();
+    // the non-boss enemies idle on the right side of the screen
+    for (const f of TITLE_FOES) {
+      drawFoe(g, {
+        kind: f.kind, fly: f.fly, x: f.x,
+        y: f.fly ? f.y + Math.round(Math.sin((t + f.off) * f.bobHz) * f.bob) : f.y,
+        dir: f.dir, t: (t + f.off) * f.speed, aimT: 0, alive: true,
+      });
+    }
     // title lettering
     g.textAlign = "center";
     g.textBaseline = "middle";
