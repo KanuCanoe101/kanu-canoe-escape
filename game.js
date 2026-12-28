@@ -466,6 +466,7 @@
     faintSel: 0, // fainted screen: 0 = Try Again, 1 = Title
     gems: 0, // exit gems collected in this run (one per level)
     runT: 0, faints: 0, // run timer in seconds (counts while playing, stops in pause) and faints in this run
+    practice: false, // a run started from the Levels screen: it never touches the save or the best time
     finaleT: 0, finaleCue: 0, finaleDark: false, // ending cutscene: timer, sound cue counter, music dimmed flag
     finaleBoard: false, finaleNewBest: false, finaleBest: 0, // results board: shown, new best this run, best time to show
     introT: 0, introCue: 0, // opening cutscene after Start: timer, sound cue counter
@@ -1203,41 +1204,56 @@
 
   // ------------------------------------------------------------------ title screen + options menu
   const UI = {
-    start: { x: 244, y: 186, w: 152, h: 34 },       // Start (no saved run) or Continue (saved run)
-    options: { x: 258, y: 236, w: 124, h: 28 },     // Options when there is no saved run (second row)
-    newGame: { x: 258, y: 228, w: 124, h: 26 },     // New Game when a saved run exists (second row)
-    titleOptions: { x: 258, y: 260, w: 124, h: 26 }, // Options when a saved run exists (third row)
-    panel: { x: 150, y: 14, w: 340, h: 324 },
-    music: { x: 206, y: 90, w: 224, h: 10 },
-    sfx: { x: 206, y: 128, w: 224, h: 10 },
-    shake: { x: 206, y: 158, w: 224, h: 24 },       // Screen Shake: ON / OFF
-    easy: { x: 206, y: 192, w: 224, h: 24 },        // Easier Mode: 2 extra hearts
-    back: { x: 272, y: 246, w: 96, h: 26 },
+    panel: { x: 150, y: 10, w: 340, h: 332 },
+    music: { x: 206, y: 80, w: 224, h: 10 },
+    sfx: { x: 206, y: 118, w: 224, h: 10 },
+    shake: { x: 206, y: 144, w: 224, h: 24 },       // Screen Shake: ON / OFF
+    easy: { x: 206, y: 172, w: 224, h: 24 },        // Easier Mode: 2 extra hearts
+    timer: { x: 206, y: 200, w: 224, h: 24 },       // Run Timer on screen: ON / OFF
+    back: { x: 272, y: 262, w: 96, h: 26 },
     faintAgain: { x: 220, y: 172, w: 200, h: 36 },  // Try Again on the fainted screen
     faintTitle: { x: 220, y: 218, w: 200, h: 28 },  // Title on the fainted screen
+    levelsBack: { x: 272, y: 298, w: 96, h: 24 },   // Back on the Levels screen
+    finaleShare: { x: 250, y: 232, w: 140, h: 26 }, // Share button on the results board
     pause: {
       panel: { x: 188, y: 56, w: 264, h: 240 },
-      resume: { x: 232, y: 118, w: 176, h: 26 },
-      restart: { x: 232, y: 150, w: 176, h: 26 },
-      options: { x: 232, y: 182, w: 176, h: 26 },
-      title: { x: 232, y: 214, w: 176, h: 26 },
+      resume: { x: 232, y: 136, w: 176, h: 26 },
+      restart: { x: 232, y: 166, w: 176, h: 26 },
+      options: { x: 232, y: 196, w: 176, h: 26 },
+      title: { x: 232, y: 226, w: 176, h: 26 },
     },
   };
+  // title screen rows: the first row is the big button, the other rows are smaller. The saved-run menu has one more row.
+  const TITLE_ROWS_SAVED = ["continue", "new", "levels", "options", "share"];
+  const TITLE_ROWS_FRESH = ["start", "levels", "options", "share"];
+  const TITLE_LABELS = { continue: "Continue", new: "New Game", start: "Start", levels: "Levels", options: "Options", share: "Share" };
+  function titleLayout() {
+    const ids = savedRun ? TITLE_ROWS_SAVED : TITLE_ROWS_FRESH;
+    const top = savedRun ? 140 : 154;
+    const out = [];
+    for (let i = 0; i < ids.length; i++) {
+      const r = i === 0 ? { x: 244, y: top, w: 152, h: 32 } : { x: 258, y: top + 14 + i * 26, w: 124, h: 22 };
+      out.push({ id: ids[i], r });
+    }
+    return out;
+  }
   const PAUSE_BUTTONS = [UI.pause.resume, UI.pause.restart, UI.pause.options, UI.pause.title];
   const menu = { sel: 0, drag: -1, down: false };
 
   // ------------------------------------------------------------------ comfort settings (kept on this device)
-  // Screen shake and Easier Mode (2 extra hearts). Like the volume settings they are saved in localStorage.
+  // Screen shake, Easier Mode (2 extra hearts) and the Run Timer on screen. Like the volume settings they are saved in localStorage.
   const BASE_HEARTS = 5;
-  const comfort = { shake: true, easy: false };
+  const comfort = { shake: true, easy: false, timer: false };
   try {
     comfort.shake = localStorage.getItem("kanu_shake") !== "0";
     comfort.easy = localStorage.getItem("kanu_easy") === "1";
-  } catch (e) { /* default: shake on, normal mode */ }
+    comfort.timer = localStorage.getItem("kanu_timer") === "1";
+  } catch (e) { /* default: shake on, normal mode, run timer hidden */ }
   function saveComfort() {
     try {
       localStorage.setItem("kanu_shake", comfort.shake ? "1" : "0");
       localStorage.setItem("kanu_easy", comfort.easy ? "1" : "0");
+      localStorage.setItem("kanu_timer", comfort.timer ? "1" : "0");
     } catch (e) {}
   }
   function setShake(on, quiet) {
@@ -1252,6 +1268,10 @@
     game.maxHp = mh;
     if (mh > old) game.hp = Math.min(mh, game.hp + (mh - old)); // turning it on adds the two hearts right away
     if (game.hp > mh) game.hp = mh;
+  }
+  function setTimer(on, quiet) {
+    comfort.timer = !!on; // show the run time in the top-left corner while playing
+    if (!quiet) saveComfort();
   }
   setEasy(comfort.easy, true); // apply a saved Easier Mode setting to the hearts
 
@@ -1300,6 +1320,68 @@
     return m + ":" + (r < 10 ? "0" : "") + r;
   }
 
+  // ------------------------------------------------------------------ sharing and cleared levels (kept on this device)
+  const SHARE_URL = "https://kanucanoe101.github.io/kanu-canoe-escape/";
+  const GAME_TITLE = "The Kanu Canoe Escape";
+  const share = { msg: "", t: 0 }; // short "Copied!" note under the title screen / end board (seconds left)
+  function shareNote(msg) { share.msg = msg; share.t = 2.2; }
+  function copyText(text, okMsg) {
+    const legacy = () => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        const ok = document.execCommand && document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) shareNote(okMsg);
+      } catch (e) { /* copying was blocked */ }
+    };
+    if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => shareNote(okMsg), legacy);
+    } else legacy();
+  }
+  // Title screen Share row: shares the link. End board Share button: shares the run line with the link.
+  // On a phone the phone's own share menu opens; on a computer the text is copied and a small note shows.
+  function shareGame(text, isLink) {
+    const note = isLink ? "Link copied!" : "Copied!";
+    const ua = typeof navigator !== "undefined" && navigator.userAgent ? navigator.userAgent : "";
+    const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    const phone = coarse || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    if (phone && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      let pr = null;
+      try {
+        pr = navigator.share(isLink
+          ? { title: GAME_TITLE, text: "The Kanu Canoe Escape - help Kanu regain his power and get home!", url: SHARE_URL }
+          : { title: GAME_TITLE, text, url: SHARE_URL });
+      } catch (e) { pr = null; }
+      if (pr && typeof pr.then === "function") {
+        pr.catch((err) => { if (!err || err.name !== "AbortError") copyText(isLink ? SHARE_URL : text + " " + SHARE_URL, note); });
+        return;
+      }
+      if (pr !== null) return;
+    }
+    copyText(isLink ? SHARE_URL : text + " " + SHARE_URL, note);
+  }
+  // levels the player has cleared in a normal run; the Levels row on the title screen replays them
+  const CLEARED_KEY = "kanu_cleared_v1";
+  let clearedLevels = [];
+  function readCleared() {
+    try {
+      const a = JSON.parse(localStorage.getItem(CLEARED_KEY) || "[]");
+      if (!Array.isArray(a)) return [];
+      const out = [];
+      for (const v of a) { const i = Math.floor(Number(v)); if (i >= 0 && i < LEVELS.length && !out.includes(i)) out.push(i); }
+      out.sort((x, y) => x - y);
+      return out;
+    } catch (e) { return []; }
+  }
+  function writeCleared() { try { localStorage.setItem(CLEARED_KEY, JSON.stringify(clearedLevels)); } catch (e) {} }
+  function markCleared(idx) {
+    if (!(idx >= 0 && idx < LEVELS.length) || clearedLevels.includes(idx)) return;
+    clearedLevels.push(idx); clearedLevels.sort((x, y) => x - y); writeCleared();
+  }
+  function isCleared(idx) { return clearedLevels.includes(idx); }
+
   function startNewGame(quiet) {
     press.jump = press.dash = press.bolt = press.confirm = false;
     clearSave(); // a new run starts over and replaces the old save
@@ -1307,6 +1389,7 @@
     game.hasDash = false; game.hasLightning = false;
     game.dashTaken = false;
     game.gems = 0;
+    game.practice = false; // a normal run counts for the save, the Levels unlocks and the best time
     game.runT = 0; game.faints = 0; // a new run starts a fresh timer and faint count
     game.lanternsGone = [];
     game.state = "play";
@@ -1326,6 +1409,7 @@
     game.hasLightning = false;
     game.gems = clamp(savedRun.gems | 0, 0, LEVELS.length);
     game.runT = savedRun.runT || 0; game.faints = savedRun.faints || 0; // the timer and faint count carry on
+    game.practice = false; // a continued run is a normal run
     game.lanternsGone = [];
     game.state = "play";
     canvas.style.cursor = "default";
@@ -1334,6 +1418,42 @@
     setMusicPaused(false);
     if (!quiet) sfx("start");
     enterLevel(savedRun.level);
+  }
+  // Levels screen: play one cleared level as a practice run. It never touches the saved run or the best time.
+  function startLevelFromMenu(idx, quiet) {
+    press.jump = press.dash = press.bolt = press.confirm = false;
+    game.practice = true;
+    game.hp = game.maxHp;
+    const hasClaw = idx >= 2; // the Dash Claw sits in level 2 (index 1)
+    game.hasDash = hasClaw; game.dashTaken = hasClaw;
+    game.hasLightning = false;
+    game.gems = idx; // the same gem count as in a normal run that reached this level
+    game.runT = 0; game.faints = 0;
+    game.lanternsGone = [];
+    game.state = "play";
+    canvas.style.cursor = "default";
+    stopIntroScore();
+    stopOutroScore();
+    setMusicPaused(false);
+    if (!quiet) sfx("start");
+    enterLevel(idx);
+  }
+  function openLevels() {
+    game.state = "levels";
+    menu.sel = clearedLevels.length ? clearedLevels[0] : 0; // start on the first cleared level
+  }
+  function leaveLevels() {
+    game.state = "title";
+    menu.sel = savedRun ? 2 : 1; // the Levels row on the title screen
+    canvas.style.cursor = "default";
+  }
+  // what a title screen row does (Enter, or a click on the row)
+  function titlePick(id) {
+    if (id === "continue") { if (savedRun) continueGame(); }
+    else if (id === "start" || id === "new") startIntro();
+    else if (id === "levels") { sfx("menuConfirm"); openLevels(); }
+    else if (id === "options") { game.optionsFrom = "title"; game.state = "options"; menu.sel = 0; sfx("menuConfirm"); }
+    else if (id === "share") { sfx("menuConfirm"); shareGame("", true); }
   }
   function setSlider(which, v) {
     const before = which === 0 ? audio.musicVol : audio.sfxVol;
@@ -1354,21 +1474,39 @@
       p.duck = false; p.hurtT = 0; p.invuln = 0; p.landLock = 0; p.facing = 1; p.dashT = 0; p.onGround = true;
     }
     if (game.state === "title") {
-      const n = savedRun ? 3 : 2; // Continue / New Game / Options, or Start / Options
+      const n = titleLayout().length;
       menu.sel = clamp(menu.sel, 0, n - 1);
       if (press.menuUp) { menu.sel = (menu.sel + n - 1) % n; sfx("menuMove"); }
       if (press.menuDown) { menu.sel = (menu.sel + 1) % n; sfx("menuMove"); }
-      if (press.confirm) {
-        if (savedRun) {
-          if (menu.sel === 0) continueGame();
-          else if (menu.sel === 1) startIntro();
-          else { game.optionsFrom = "title"; game.state = "options"; menu.sel = 0; sfx("menuConfirm"); }
-        } else if (menu.sel === 0) startIntro();
-        else { game.optionsFrom = "title"; game.state = "options"; menu.sel = 0; sfx("menuConfirm"); }
+      if (press.confirm) titlePick(titleLayout()[menu.sel].id);
+    } else if (game.state === "levels") {
+      // Levels screen: 13 level tiles 0..12 and the Back button at index 13
+      const back = LEVELS.length;
+      menu.sel = clamp(menu.sel, 0, back);
+      if (press.menuLeft || press.menuRight) {
+        if (menu.sel < back) {
+          const row = Math.floor(menu.sel / 4), col = menu.sel % 4, nc = col + (press.menuRight ? 1 : -1);
+          if (nc >= 0 && nc < 4 && row * 4 + nc < LEVELS.length) { menu.sel = row * 4 + nc; sfx("menuMove"); }
+        }
       }
+      if (press.menuUp) {
+        if (menu.sel === back) { menu.sel = back - 1; sfx("menuMove"); }
+        else if (menu.sel - 4 >= 0) { menu.sel -= 4; sfx("menuMove"); }
+      }
+      if (press.menuDown) {
+        if (menu.sel < back) {
+          if (menu.sel + 4 < LEVELS.length) menu.sel += 4; else menu.sel = back; // no tile below: the Back button
+          sfx("menuMove");
+        }
+      }
+      if (press.confirm) {
+        if (menu.sel === back) { sfx("menuBack"); leaveLevels(); }
+        else if (isCleared(menu.sel)) { sfx("menuConfirm"); startLevelFromMenu(menu.sel); }
+      }
+      if (press.back) { sfx("menuBack"); leaveLevels(); }
     } else {
-      // Options rows: 0 music, 1 sound FX, 2 screen shake, 3 Easier Mode, 4 Back
-      const rows = 5;
+      // Options rows: 0 music, 1 sound FX, 2 screen shake, 3 Easier Mode, 4 run timer, 5 Back
+      const rows = 6;
       menu.sel = clamp(menu.sel, 0, rows - 1);
       if (press.menuUp) { menu.sel = (menu.sel + rows - 1) % rows; sfx("menuMove"); }
       if (press.menuDown) { menu.sel = (menu.sel + 1) % rows; sfx("menuMove"); }
@@ -1378,11 +1516,13 @@
         else if (menu.sel === 1) setSlider(1, audio.sfxVol + d * 0.05);
         else if (menu.sel === 2 && comfort.shake !== (d > 0)) { setShake(d > 0); sfx("menuConfirm"); }
         else if (menu.sel === 3 && comfort.easy !== (d > 0)) { setEasy(d > 0); sfx("menuConfirm"); }
+        else if (menu.sel === 4 && comfort.timer !== (d > 0)) { setTimer(d > 0); sfx("menuConfirm"); }
       }
       if (press.confirm) {
-        if (menu.sel === 4) { leaveOptions(); sfx("menuBack"); }
+        if (menu.sel === 5) { leaveOptions(); sfx("menuBack"); }
         else if (menu.sel === 2) { setShake(!comfort.shake); sfx("menuConfirm"); }
         else if (menu.sel === 3) { setEasy(!comfort.easy); sfx("menuConfirm"); }
+        else if (menu.sel === 4) { setTimer(!comfort.timer); sfx("menuConfirm"); }
         else sfx("menuConfirm");
       }
       if (press.back) { leaveOptions(); sfx("menuBack"); }
@@ -1392,7 +1532,7 @@
   }
   function leaveOptions() {
     if (game.optionsFrom === "pause") { game.state = "pause"; menu.sel = 2; }
-    else { game.state = "title"; menu.sel = savedRun ? 2 : 1; }
+    else { game.state = "title"; menu.sel = savedRun ? 3 : 2; } // the Options row on the title screen
   }
 
   // in-game pause screen: Resume, Restart Level, Options (volumes), Return to Title
@@ -1478,7 +1618,10 @@
       return;
     }
     if (game.state === "finale") {
-      if (game.finaleBoard) press.confirm = true; // a click or tap on the results board returns to the title screen
+      if (game.finaleBoard) {
+        if (!game.practice && inRect(pos, UI.finaleShare, 4)) { sfx("menuConfirm"); shareGame("I got Kanu home in " + fmtTime(game.runT) + ". Can you beat it?", false); return; }
+        press.confirm = true; // a click or tap elsewhere on the results board returns to the title screen
+      }
       return;
     }
     if (game.state === "faint") {
@@ -1490,12 +1633,13 @@
     }
     menu.down = true;
     if (game.state === "title") {
-      if (savedRun) {
-        if (inRect(pos, UI.start, 6)) { menu.sel = 0; continueGame(); }
-        else if (inRect(pos, UI.newGame, 6)) { menu.sel = 1; startIntro(); }
-        else if (inRect(pos, UI.titleOptions, 6)) { menu.sel = 2; game.optionsFrom = "title"; game.state = "options"; sfx("menuConfirm"); }
-      } else if (inRect(pos, UI.start, 6)) { menu.sel = 0; startIntro(); }
-      else if (inRect(pos, UI.options, 6)) { menu.sel = 1; game.optionsFrom = "title"; game.state = "options"; sfx("menuConfirm"); }
+      const items = titleLayout();
+      for (let i = 0; i < items.length; i++) if (inRect(pos, items[i].r, 6)) { menu.sel = i; titlePick(items[i].id); return; }
+    } else if (game.state === "levels") {
+      for (let i = 0; i < LEVELS.length; i++) {
+        if (inRect(pos, levelTile(i), 3)) { menu.sel = i; if (isCleared(i)) { sfx("menuConfirm"); startLevelFromMenu(i); } return; }
+      }
+      if (inRect(pos, UI.levelsBack, 5)) { menu.sel = LEVELS.length; sfx("menuBack"); leaveLevels(); }
     } else if (game.state === "pause") {
       const i = pauseHit(pos);
       if (i >= 0) { menu.sel = i; pausePick(i); }
@@ -1504,6 +1648,7 @@
       else if (inRect(pos, SLIDER_HIT[1])) { menu.sel = 1; menu.drag = 1; sliderFromX(1, pos.x); }
       else if (inRect(pos, UI.shake, 4)) { menu.sel = 2; setShake(!comfort.shake); sfx("menuConfirm"); }
       else if (inRect(pos, UI.easy, 4)) { menu.sel = 3; setEasy(!comfort.easy); sfx("menuConfirm"); }
+      else if (inRect(pos, UI.timer, 4)) { menu.sel = 4; setTimer(!comfort.timer); sfx("menuConfirm"); }
       else if (inRect(pos, UI.back, 6)) { leaveOptions(); sfx("menuBack"); }
     }
   });
@@ -1514,7 +1659,13 @@
       canvas.style.cursor = over && e.pointerType !== "touch" ? "pointer" : "default";
       return;
     }
-    if (game.state !== "title" && game.state !== "pause" && game.state !== "options" && game.state !== "faint") return;
+    if (game.state === "finale") {
+      const pos = pointerPos(e);
+      const onShare = game.finaleBoard && !game.practice && inRect(pos, UI.finaleShare, 4);
+      canvas.style.cursor = onShare && e.pointerType !== "touch" ? "pointer" : "default";
+      return;
+    }
+    if (game.state !== "title" && game.state !== "levels" && game.state !== "pause" && game.state !== "options" && game.state !== "faint") return;
     const pos = pointerPos(e);
     if (game.state === "faint") {
       const onAgain = inRect(pos, UI.faintAgain, 4), onTitle = inRect(pos, UI.faintTitle, 4);
@@ -1523,30 +1674,35 @@
       return;
     }
     if (game.state === "title") {
-      let hit = false;
-      if (savedRun) {
-        if (inRect(pos, UI.start, 6)) { if (!menu.down) menu.sel = 0; hit = true; }
-        else if (inRect(pos, UI.newGame, 6)) { if (!menu.down) menu.sel = 1; hit = true; }
-        else if (inRect(pos, UI.titleOptions, 6)) { if (!menu.down) menu.sel = 2; hit = true; }
-      } else {
-        const onStart = inRect(pos, UI.start, 6), onOpt = inRect(pos, UI.options, 6);
-        if (!menu.down) { if (onStart) menu.sel = 0; else if (onOpt) menu.sel = 1; }
-        hit = onStart || onOpt;
-      }
-      canvas.style.cursor = hit ? "pointer" : "default";
+      let hit = -1;
+      const items = titleLayout();
+      for (let i = 0; i < items.length; i++) if (inRect(pos, items[i].r, 6)) { hit = i; break; }
+      if (hit >= 0 && !menu.down) menu.sel = hit;
+      canvas.style.cursor = hit >= 0 ? "pointer" : "default";
+    } else if (game.state === "levels") {
+      let hit = -1;
+      for (let i = 0; i < LEVELS.length; i++) if (inRect(pos, levelTile(i), 3)) { hit = i; break; }
+      if (hit >= 0) {
+        if (!menu.down) menu.sel = hit;
+        canvas.style.cursor = isCleared(hit) ? "pointer" : "default";
+      } else if (inRect(pos, UI.levelsBack, 5)) {
+        if (!menu.down) menu.sel = LEVELS.length;
+        canvas.style.cursor = "pointer";
+      } else canvas.style.cursor = "default";
     } else if (game.state === "pause") {
       const i = pauseHit(pos);
       if (i >= 0 && !menu.down) menu.sel = i;
       canvas.style.cursor = i >= 0 ? "pointer" : "default";
     } else {
       if (menu.down && menu.drag >= 0) { sliderFromX(menu.drag, pos.x); return; }
-      const onShake = inRect(pos, UI.shake, 4), onEasy = inRect(pos, UI.easy, 4), onBack = inRect(pos, UI.back, 6);
+      const onShake = inRect(pos, UI.shake, 4), onEasy = inRect(pos, UI.easy, 4), onTimer = inRect(pos, UI.timer, 4), onBack = inRect(pos, UI.back, 6);
       if (inRect(pos, SLIDER_HIT[0])) menu.sel = 0;
       else if (inRect(pos, SLIDER_HIT[1])) menu.sel = 1;
       else if (onShake) menu.sel = 2;
       else if (onEasy) menu.sel = 3;
-      else if (onBack) menu.sel = 4;
-      canvas.style.cursor = inRect(pos, SLIDER_HIT[0]) || inRect(pos, SLIDER_HIT[1]) || onShake || onEasy || onBack ? "pointer" : "default";
+      else if (onTimer) menu.sel = 4;
+      else if (onBack) menu.sel = 5;
+      canvas.style.cursor = inRect(pos, SLIDER_HIT[0]) || inRect(pos, SLIDER_HIT[1]) || onShake || onEasy || onTimer || onBack ? "pointer" : "default";
     }
   });
   function pauseHit(pos) {
@@ -1625,7 +1781,20 @@
     g.fillText("Paused", VIEW_W / 2, pn.y + 28);
     g.font = 'bold 10px "Courier New", monospace';
     g.fillStyle = "#9fb4c9";
-    g.fillText("Level " + (game.level + 1) + " - " + LEVELS[game.level].name, VIEW_W / 2, pn.y + 48);
+    g.fillText("Level " + (game.level + 1) + " - " + LEVELS[game.level].name + (game.practice ? "  (practice)" : ""), VIEW_W / 2, pn.y + 48);
+    // the run so far: current time (the timer is stopped in pause) and the best time, or Practice run in the Levels mode
+    g.font = 'bold 10px "Courier New", monospace';
+    const tTxt = "Time " + fmtTime(game.runT);
+    const bestNow = readBestTime();
+    const bTxt = game.practice ? "Practice run" : "Best " + (bestNow === null ? "--:--" : fmtTime(bestNow));
+    const w1 = g.measureText(tTxt).width, w2 = g.measureText(bTxt).width;
+    const tx0 = VIEW_W / 2 - (w1 + 16 + w2) / 2;
+    g.textAlign = "left";
+    g.fillStyle = "#eafff9";
+    g.fillText(tTxt, tx0, pn.y + 66);
+    g.fillStyle = "#ffd166";
+    g.fillText(bTxt, tx0 + w1 + 16, pn.y + 66);
+    g.textAlign = "center";
     drawButton(g, UI.pause.resume, "Resume", menu.sel === 0, 14);
     drawButton(g, UI.pause.restart, "Restart Level", menu.sel === 1, 14);
     drawButton(g, UI.pause.options, "Options", menu.sel === 2, 14);
@@ -1649,16 +1818,18 @@
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillStyle = "#ffe6a6";
-    g.fillText("Options", VIEW_W / 2, pn.y + 26);
+    g.fillText("Options", VIEW_W / 2, pn.y + 24);
     drawSlider(g, UI.music, "Music Volume", audio.musicVol, menu.sel === 0);
     drawSlider(g, UI.sfx, "Sound FX Volume", audio.sfxVol, menu.sel === 1);
     drawButton(g, UI.shake, "Screen Shake: " + (comfort.shake ? "ON" : "OFF"), menu.sel === 2, 12);
     drawButton(g, UI.easy, "Easier Mode: " + (comfort.easy ? "ON" : "OFF"), menu.sel === 3, 12);
+    drawButton(g, UI.timer, "Run Timer: " + (comfort.timer ? "ON" : "OFF"), menu.sel === 4, 12);
     g.font = 'bold 9px "Courier New", monospace';
     g.textAlign = "center";
     g.fillStyle = "rgba(207,233,227,0.7)";
-    g.fillText("Easier Mode gives Kanu 7 hearts instead of 5.", VIEW_W / 2, 230);
-    drawButton(g, UI.back, "Back", menu.sel === 4, 13);
+    g.fillText("Easier Mode gives Kanu 7 hearts instead of 5.", VIEW_W / 2, 236);
+    g.fillText("Run Timer shows your run time at the top left while you play.", VIEW_W / 2, 248);
+    drawButton(g, UI.back, "Back", menu.sel === 5, 13);
     g.font = 'bold 9px "Courier New", monospace';
     g.textAlign = "center";
     g.fillStyle = "rgba(207,233,227,0.7)";
@@ -1676,6 +1847,85 @@
     { kind: "bat",   fly: true,  x: 478, y: 234, dir: -1, speed: 0.52, off: 0.4, bob: 4, bobHz: 2.1 },
     { kind: "bird",  fly: true,  x: 558, y: 248, dir: -1, speed: 0.55, off: 1.1, bob: 4, bobHz: 1.8 },
   ];
+  // Levels screen: 13 tiles in a 4-column grid (row 3 holds level 13), then the Back button
+  const LV = { cols: 4, x: 63, y: 62, tw: 124, th: 52, gx: 6, gy: 7 };
+  function levelTile(i) {
+    const col = i % LV.cols, row = Math.floor(i / LV.cols);
+    return { x: LV.x + col * (LV.tw + LV.gx), y: LV.y + row * (LV.th + LV.gy), w: LV.tw, h: LV.th };
+  }
+  function drawShareToast(g, cx, cy) {
+    const msg = share.msg;
+    g.font = 'bold 10px "Courier New", monospace';
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    const w = Math.round(g.measureText(msg).width + 24);
+    g.fillStyle = "rgba(16,12,26,0.9)";
+    g.fillRect(Math.round(cx - w / 2), cy - 9, w, 18);
+    g.fillStyle = "#5fdfc3";
+    g.fillRect(Math.round(cx - w / 2), cy - 9, w, 1);
+    g.fillRect(Math.round(cx - w / 2), cy + 8, w, 1);
+    g.fillStyle = "#eafff9";
+    g.fillText(msg, cx, cy);
+  }
+  function drawLevelName(g, name, x, y, maxW) {
+    if (g.measureText(name).width <= maxW) { g.fillText(name, x, y + 4); return; }
+    const words = name.split(" ");
+    for (let k = words.length - 1; k >= 1; k--) {
+      const a = words.slice(0, k).join(" "), b = words.slice(k).join(" ");
+      if (g.measureText(a).width <= maxW && g.measureText(b).width <= maxW) { g.fillText(a, x, y - 4); g.fillText(b, x, y + 7); return; }
+    }
+    g.fillText(name, x, y + 4);
+  }
+  function drawLevels(g) {
+    g.fillStyle = "rgba(8,6,16,0.8)";
+    g.fillRect(0, 0, VIEW_W, VIEW_H);
+    const pn = { x: 56, y: 12, w: 528, h: 328 };
+    g.fillStyle = "#1c1630";
+    g.fillRect(pn.x, pn.y, pn.w, pn.h);
+    g.fillStyle = "#ffd166";
+    g.fillRect(pn.x, pn.y, pn.w, 2); g.fillRect(pn.x, pn.y + pn.h - 2, pn.w, 2);
+    g.fillRect(pn.x, pn.y, 2, pn.h); g.fillRect(pn.x + pn.w - 2, pn.y, 2, pn.h);
+    g.fillStyle = "#a2f4e2";
+    g.fillRect(pn.x + 2, pn.y + 2, pn.w - 4, 1);
+    g.font = 'bold 18px "Courier New", monospace';
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = "#ffe6a6";
+    g.fillText("Levels", VIEW_W / 2, 34);
+    g.font = 'bold 9px "Courier New", monospace';
+    g.fillStyle = "rgba(207,233,227,0.75)";
+    g.fillText("Pick a level you have cleared. Practice runs do not change your save or best time.", VIEW_W / 2, 51);
+    for (let i = 0; i < LEVELS.length; i++) {
+      const r = levelTile(i), open = isCleared(i), sel = menu.sel === i;
+      g.fillStyle = !open ? "rgba(12,10,22,0.9)" : sel ? "#ffd166" : "#120e20";
+      g.fillRect(r.x, r.y, r.w, r.h);
+      g.fillStyle = !open ? "#2e2742" : sel ? "#fff3c4" : "#ffd166";
+      g.fillRect(r.x, r.y, r.w, 2); g.fillRect(r.x, r.y + r.h - 2, r.w, 2);
+      g.fillRect(r.x, r.y, 2, r.h); g.fillRect(r.x + r.w - 2, r.y, 2, r.h);
+      g.textAlign = "left";
+      g.textBaseline = "middle";
+      if (open) {
+        g.font = 'bold 12px "Courier New", monospace';
+        g.fillStyle = sel ? "#1a1426" : "#ffe6a6";
+        g.fillText((i + 1) + "  " + (LEVELS[i].boss ? "BOSS" : "Level"), r.x + 8, r.y + 15);
+        g.font = 'bold 9px "Courier New", monospace';
+        g.fillStyle = sel ? "#1a1426" : "#cfe9e3";
+        drawLevelName(g, LEVELS[i].name, r.x + 8, r.y + 34, r.w - 16);
+      } else {
+        g.font = 'bold 12px "Courier New", monospace';
+        g.fillStyle = "#5d5378";
+        g.fillText((i + 1) + "  Locked", r.x + 8, r.y + 15);
+        g.font = 'bold 9px "Courier New", monospace';
+        g.fillStyle = "#463c62";
+        g.fillText("Not cleared yet", r.x + 8, r.y + 34);
+      }
+    }
+    drawButton(g, UI.levelsBack, "Back", menu.sel === LEVELS.length, 12);
+    g.font = 'bold 9px "Courier New", monospace';
+    g.textAlign = "center";
+    g.fillStyle = "rgba(207,233,227,0.7)";
+    g.fillText("Arrows: choose    Enter: play    Esc: back", VIEW_W / 2, pn.y + pn.h - 10);
+  }
   function renderTitle(g) {
     const t = game.time;
     // cozy dusk sky
@@ -1759,25 +2009,31 @@
     g.fillText("Help Kanu regain his power and get home!", 320, 96);
     if (game.state === "options") {
       drawOptions(g);
+    } else if (game.state === "levels") {
+      drawLevels(g);
     } else {
+      const items = titleLayout();
+      for (let i = 0; i < items.length; i++) {
+        drawButton(g, items[i].r, TITLE_LABELS[items[i].id], menu.sel === i, i === 0 ? 17 : 13);
+      }
+      g.textAlign = "center";
+      const best = readBestTime();
+      if (best !== null) {
+        g.font = 'bold 10px "Courier New", monospace';
+        g.fillStyle = "#ffd166";
+        g.fillText("Best time " + fmtTime(best), 320, 110);
+      }
       if (savedRun) {
-        drawButton(g, UI.start, "Continue", menu.sel === 0, 17);
-        drawButton(g, UI.newGame, "New Game", menu.sel === 1, 13);
-        drawButton(g, UI.titleOptions, "Options", menu.sel === 2, 13);
-      } else {
-        drawButton(g, UI.start, "Start", menu.sel === 0, 17);
-        drawButton(g, UI.options, "Options", menu.sel === 1, 13);
+        g.font = 'bold 9px "Courier New", monospace';
+        g.fillStyle = "#cfe9e3";
+        g.fillText("Continue at Level " + (savedRun.level + 1) + " - " + LEVELS[savedRun.level].name, 320, 124);
       }
       g.font = 'bold 9px "Courier New", monospace';
-      g.textAlign = "center";
-      if (savedRun) {
-        g.fillStyle = "#ffd166";
-        g.fillText("Continue at Level " + (savedRun.level + 1) + " - " + LEVELS[savedRun.level].name, 320, 152);
-      }
       g.fillStyle = "rgba(207,233,227,0.75)";
       g.fillText("Up / Down: choose    Enter or Click: select", 320, 292);
       g.fillStyle = "rgba(207,233,227,0.45)";
       g.fillText(LEVELS.length + " levels   10 coins + a rainbow gem each   double jump, duck, dash, lightning", 320, 338);
+      if (share.t > 0) drawShareToast(g, 320, 316); // "Link copied!" note after the Share row
     }
   }
 
@@ -1877,7 +2133,7 @@
     game.fade = 1;
     game.hintT = 4.5;
     toast("Level " + (idx + 1) + " - " + LEVELS[idx].name, 2.6);
-    if (game.state === "play") writeSave(); // remember the run for Continue
+    if (game.state === "play" && !game.practice) writeSave(); // remember the run for Continue (practice runs never touch the save)
   }
 
   // camera aims at the bear, clamped to the level edges
@@ -1942,6 +2198,7 @@
     game.finaleCue = 0;
     game.finaleDark = false;
     game.finaleBoard = false; game.finaleNewBest = false; game.finaleBest = 0;
+    share.t = 0;
     press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
     press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
     keys.clear();
@@ -1962,11 +2219,17 @@
     // the results board: the run is over (no Continue) and the best time stays on this device
     if (t >= FIN.boardStart && !game.finaleBoard) {
       game.finaleBoard = true;
-      clearSave(); // game beaten: the next Start begins a fresh run
       const prev = readBestTime();
-      game.finaleNewBest = prev === null || game.runT < prev;
-      if (game.finaleNewBest) writeBestTime(game.runT);
-      game.finaleBest = game.finaleNewBest ? game.runT : prev;
+      if (game.practice) {
+        // Levels screen practice run: the board shows the time, but the save and the best time stay as they are
+        game.finaleNewBest = false;
+        game.finaleBest = prev;
+      } else {
+        clearSave(); // game beaten: the next Start begins a fresh run
+        game.finaleNewBest = prev === null || game.runT < prev;
+        if (game.finaleNewBest) writeBestTime(game.runT);
+        game.finaleBest = game.finaleNewBest ? game.runT : prev;
+      }
       sfx(game.finaleNewBest ? "levelUp" : "menuConfirm");
     }
     // Enter, Space, Esc, gamepad A / B or a click on the board goes back to the title screen
@@ -2707,6 +2970,7 @@
     if (game.state === "finale") { updateFinale(); return; }
     if (game.state === "intro") { updateIntro(); return; }
     game.time += STEP;
+    if (share.t > 0) share.t = Math.max(0, share.t - STEP); // the "Copied!" note fades away
     if (game.state === "play") game.runT += STEP; // run timer: stopped in pause, menus, cutscenes and on the faint screen
     if (game.toast) { game.toast.t -= STEP; if (game.toast.t <= 0) game.toast = null; }
     if (game.hintT > 0) game.hintT -= STEP;
@@ -2718,7 +2982,7 @@
       if (q.life <= 0) particles.splice(i, 1);
     }
 
-    if (game.state === "title" || game.state === "options") {
+    if (game.state === "title" || game.state === "levels" || game.state === "options") {
       updateMenu();
       return;
     }
@@ -2902,7 +3166,7 @@
       if (game.dashTaken) continue;
       if (Math.abs(p.x - pk.x) < 16 && Math.abs(p.y - 16 - pk.y) < 22) {
         game.hasDash = true; game.dashTaken = true; toast("Dash Claw!  Press Shift / X to dash", 3.2);
-        writeSave();
+        if (!game.practice) writeSave();
         burst(pk.x, pk.y, 18, ["#ffd166", "#a2f4e2", "#ffffff"], 2.2);
         sfx("ability");
       }
@@ -2956,6 +3220,7 @@
       } else if (overlap(pb, gb)) {
         lvl.gem.used = true;
         game.gems++;
+        if (!game.practice) markCleared(game.level); // remember this level for the Levels screen
         burst(lvl.gem.x, lvl.gem.y - 18, 28, GEM_COLS.concat(["#ffffff"]), 2.8);
         sfx("door");
         if (game.level < LEVELS.length - 1) {
@@ -4154,6 +4419,21 @@
       g.globalAlpha = 1;
     }
 
+    // optional Run Timer (Options: Run Timer ON): small clock box under the power badges
+    if (comfort.timer) {
+      const tt = "Time " + fmtTime(game.runT);
+      g.font = 'bold 10px "Courier New", monospace';
+      g.textAlign = "left";
+      g.textBaseline = "middle";
+      const tw = Math.round(g.measureText(tt).width) + 10;
+      g.fillStyle = "rgba(16,12,26,0.66)";
+      g.fillRect(6, 52, tw, 16);
+      g.fillStyle = "rgba(255,209,102,0.55)";
+      g.fillRect(6, 52, tw, 1); g.fillRect(6, 67, tw, 1);
+      g.fillStyle = "#ffe6a6";
+      g.fillText(tt, 11, 60);
+    }
+
     // toast
     if (game.toast) {
       g.font = 'bold 10px "Courier New", monospace';
@@ -4762,7 +5042,7 @@
   // this device (with a NEW BEST! tag when this run set it) and a share line with the run time in it
   function drawFinaleBoard(g, a) {
     const W = VIEW_W, cx = W / 2;
-    const pn = { x: 150, y: 56, w: 340, h: 240 };
+    const pn = { x: 150, y: 44, w: 340, h: 264 };
     g.save();
     g.globalAlpha = a;
     g.fillStyle = "rgba(6,5,12,0.62)";
@@ -4786,7 +5066,7 @@
       ["Total time", fmtTime(game.runT), 16, "#ffd166"],
       ["Rainbow gems", game.gems + " / " + LEVELS.length, 11, "#eafff9"],
       ["Faints", String(game.faints), 11, "#eafff9"],
-      ["Best time", fmtTime(game.finaleBest), 11, "#eafff9"],
+      ["Best time", game.finaleBest === null || game.finaleBest === undefined ? "--:--" : fmtTime(game.finaleBest), 11, "#eafff9"],
     ];
     let y = pn.y + 56;
     for (let i = 0; i < rows.length; i++) {
@@ -4812,12 +5092,12 @@
     }
     g.fillStyle = "#3c3357";
     g.fillRect(pn.x + 24, pn.y + 134, pn.w - 48, 1);
-    // share line
+    // share line + Share button (a practice run from the Levels screen shows a note instead)
     g.textAlign = "center";
     g.fillStyle = "#5fdfc3";
     g.font = 'bold 9px "Courier New", monospace';
-    g.fillText("SHARE THIS", cx, pn.y + 147);
-    const box = { x: 160, y: pn.y + 156, w: 320, h: 26 };
+    g.fillText(game.practice ? "PRACTICE RUN" : "SHARE THIS", cx, pn.y + 147);
+    const box = { x: 160, y: pn.y + 156, w: 320, h: 24 };
     g.fillStyle = "#120e20";
     g.fillRect(box.x, box.y, box.w, box.h);
     g.fillStyle = "#5fdfc3";
@@ -4825,10 +5105,23 @@
     g.fillRect(box.x, box.y, 1, box.h); g.fillRect(box.x + box.w - 1, box.y, 1, box.h);
     g.fillStyle = "#eafff9";
     g.font = 'bold 11px "Courier New", monospace';
-    g.fillText("I got Kanu home in " + fmtTime(game.runT) + ". Can you beat it?", cx, box.y + 14);
-    g.fillStyle = "rgba(207,233,227,0.75)";
-    g.font = 'bold 9px "Courier New", monospace';
-    g.fillText("Press Enter or click to return to the title screen", cx, pn.y + pn.h - 22);
+    g.fillText(game.practice ? "Best time is kept for full runs from Level 1." : "I got Kanu home in " + fmtTime(game.runT) + ". Can you beat it?", cx, box.y + 12);
+    if (game.practice) {
+      g.fillStyle = "rgba(207,233,227,0.75)";
+      g.font = 'bold 9px "Courier New", monospace';
+      g.fillText("Press Enter or click to return to the title screen", cx, pn.y + pn.h - 20);
+    } else {
+      drawButton(g, UI.finaleShare, "Share", false, 13);
+      if (share.t > 0) {
+        g.fillStyle = "#5fdfc3";
+        g.font = 'bold 10px "Courier New", monospace';
+        g.textAlign = "center";
+        g.fillText(share.msg, cx, pn.y + 226);
+      }
+      g.fillStyle = "rgba(207,233,227,0.75)";
+      g.font = 'bold 9px "Courier New", monospace';
+      g.fillText("Enter: title screen    Click: Share or anywhere else", cx, pn.y + pn.h - 20);
+    }
     g.restore();
   }
 
@@ -4838,7 +5131,7 @@
     g.imageSmoothingEnabled = false;
     if (game.state === "finale") { renderFinale(g); return; }
     if (game.state === "intro") { renderIntro(g); return; }
-    if (game.state === "title" || (game.state === "options" && game.optionsFrom !== "pause")) { renderTitle(g); return; }
+    if (game.state === "title" || game.state === "levels" || (game.state === "options" && game.optionsFrom !== "pause")) { renderTitle(g); return; }
     // (touch controls and the small HUD buttons are drawn later, after the HUD)
     const cx = Math.round(game.cam.x), cy = Math.round(game.cam.y);
     const t = game.time;
@@ -4928,6 +5221,7 @@
     // the big Kanu picture for the ending cutscene; the game still starts if it is missing
     try { bigKanuImg = await loadImage("kanu_big_pixel.png"); } catch (e) { bigKanuImg = null; }
     savedRun = readSave(); // a saved run puts "Continue" on the start screen
+    clearedLevels = readCleared(); // levels cleared in normal runs: the Levels screen replays them
     game.state = "title"; // the start screen comes first; Start begins a new run at level 1 (enterLevel must not save it)
     enterLevel(0);
     game.fade = 0;
@@ -4960,6 +5254,9 @@
     pauseGame, resumeGame, restartLevelFromPause, setMusicPaused, startIntro, startFinale, startOutroScore, setMusicTheme,
     comfort, setShake, setEasy, faint, retryLevel, updateFaint,
     FIN, fmtTime, readBestTime, writeBestTime, drawFinaleBoard, returnToTitle,
+    share, shareGame, copyText, SHARE_URL, GAME_TITLE, titleLayout, titlePick, openLevels, leaveLevels,
+    startLevelFromMenu, levelTile, markCleared, isCleared, readCleared, setTimer,
+    get clearedLevels() { return clearedLevels; },
     playMusicStep, musicStepDur, MUSIC_VARIANTS,
     get bolts() { return bolts; },
     get spears() { return spears; },
