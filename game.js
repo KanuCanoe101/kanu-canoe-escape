@@ -463,7 +463,7 @@
     lanternsGone: [], // lantern ids already picked in this level (stays used after a level restart)
     state: "play", // play | faint | finale | intro | title | options | pause
     optionsFrom: "title", // where the options screen came from: "title" or "pause"
-    faintT: 0,
+    faintSel: 0, // fainted screen: 0 = Try Again, 1 = Title
     gems: 0, // exit gems collected in this run (one per level)
     finaleT: 0, finaleCue: 0, finaleDark: false, // ending cutscene: timer, sound cue counter, music dimmed flag
     introT: 0, introCue: 0, // opening cutscene after Start: timer, sound cue counter
@@ -1205,10 +1205,14 @@
     options: { x: 258, y: 236, w: 124, h: 28 },     // Options when there is no saved run (second row)
     newGame: { x: 258, y: 228, w: 124, h: 26 },     // New Game when a saved run exists (second row)
     titleOptions: { x: 258, y: 260, w: 124, h: 26 }, // Options when a saved run exists (third row)
-    panel: { x: 150, y: 40, w: 340, h: 246 },
-    music: { x: 206, y: 140, w: 224, h: 10 },
-    sfx: { x: 206, y: 186, w: 224, h: 10 },
-    back: { x: 272, y: 230, w: 96, h: 28 },
+    panel: { x: 150, y: 14, w: 340, h: 324 },
+    music: { x: 206, y: 90, w: 224, h: 10 },
+    sfx: { x: 206, y: 128, w: 224, h: 10 },
+    shake: { x: 206, y: 158, w: 224, h: 24 },       // Screen Shake: ON / OFF
+    easy: { x: 206, y: 192, w: 224, h: 24 },        // Easier Mode: 2 extra hearts
+    back: { x: 272, y: 246, w: 96, h: 26 },
+    faintAgain: { x: 220, y: 172, w: 200, h: 36 },  // Try Again on the fainted screen
+    faintTitle: { x: 220, y: 218, w: 200, h: 28 },  // Title on the fainted screen
     pause: {
       panel: { x: 188, y: 56, w: 264, h: 240 },
       resume: { x: 232, y: 118, w: 176, h: 26 },
@@ -1219,6 +1223,35 @@
   };
   const PAUSE_BUTTONS = [UI.pause.resume, UI.pause.restart, UI.pause.options, UI.pause.title];
   const menu = { sel: 0, drag: -1, down: false };
+
+  // ------------------------------------------------------------------ comfort settings (kept on this device)
+  // Screen shake and Easier Mode (2 extra hearts). Like the volume settings they are saved in localStorage.
+  const BASE_HEARTS = 5;
+  const comfort = { shake: true, easy: false };
+  try {
+    comfort.shake = localStorage.getItem("kanu_shake") !== "0";
+    comfort.easy = localStorage.getItem("kanu_easy") === "1";
+  } catch (e) { /* default: shake on, normal mode */ }
+  function saveComfort() {
+    try {
+      localStorage.setItem("kanu_shake", comfort.shake ? "1" : "0");
+      localStorage.setItem("kanu_easy", comfort.easy ? "1" : "0");
+    } catch (e) {}
+  }
+  function setShake(on, quiet) {
+    comfort.shake = !!on;
+    if (!quiet) saveComfort();
+    if (!comfort.shake) game.shake = 0; // stop the shake at once
+  }
+  function setEasy(on, quiet) {
+    comfort.easy = !!on;
+    if (!quiet) saveComfort();
+    const old = game.maxHp, mh = BASE_HEARTS + (comfort.easy ? 2 : 0);
+    game.maxHp = mh;
+    if (mh > old) game.hp = Math.min(mh, game.hp + (mh - old)); // turning it on adds the two hearts right away
+    if (game.hp > mh) game.hp = mh;
+  }
+  setEasy(comfort.easy, true); // apply a saved Easier Mode setting to the hearts
 
   // ------------------------------------------------------------------ saved run (progress)
   // The run in progress is kept in localStorage, so "Continue" on the title screen resumes at the
@@ -1310,12 +1343,22 @@
         else { game.optionsFrom = "title"; game.state = "options"; menu.sel = 0; sfx("menuConfirm"); }
       }
     } else {
-      if (press.menuUp) { menu.sel = (menu.sel + 2) % 3; sfx("menuMove"); }
-      if (press.menuDown) { menu.sel = (menu.sel + 1) % 3; sfx("menuMove"); }
+      // Options rows: 0 music, 1 sound FX, 2 screen shake, 3 Easier Mode, 4 Back
+      const rows = 5;
+      menu.sel = clamp(menu.sel, 0, rows - 1);
+      if (press.menuUp) { menu.sel = (menu.sel + rows - 1) % rows; sfx("menuMove"); }
+      if (press.menuDown) { menu.sel = (menu.sel + 1) % rows; sfx("menuMove"); }
       const d = (press.menuRight ? 1 : 0) - (press.menuLeft ? 1 : 0);
-      if (d !== 0 && menu.sel < 2) setSlider(menu.sel, (menu.sel === 0 ? audio.musicVol : audio.sfxVol) + d * 0.05);
+      if (d !== 0) {
+        if (menu.sel === 0) setSlider(0, audio.musicVol + d * 0.05);
+        else if (menu.sel === 1) setSlider(1, audio.sfxVol + d * 0.05);
+        else if (menu.sel === 2 && comfort.shake !== (d > 0)) { setShake(d > 0); sfx("menuConfirm"); }
+        else if (menu.sel === 3 && comfort.easy !== (d > 0)) { setEasy(d > 0); sfx("menuConfirm"); }
+      }
       if (press.confirm) {
-        if (menu.sel === 2) { leaveOptions(); sfx("menuBack"); }
+        if (menu.sel === 4) { leaveOptions(); sfx("menuBack"); }
+        else if (menu.sel === 2) { setShake(!comfort.shake); sfx("menuConfirm"); }
+        else if (menu.sel === 3) { setEasy(!comfort.easy); sfx("menuConfirm"); }
         else sfx("menuConfirm");
       }
       if (press.back) { leaveOptions(); sfx("menuBack"); }
@@ -1410,7 +1453,13 @@
       if (touchMode) touchPress(e, pos);
       return;
     }
-    if (game.state === "faint") { press.confirm = true; return; } // a click or tap skips the wait
+    if (game.state === "faint") {
+      // click or tap a choice on the fainted screen
+      menu.down = true;
+      if (inRect(pos, UI.faintAgain, 4)) { game.faintSel = 0; faintPick(0); }
+      else if (inRect(pos, UI.faintTitle, 4)) { game.faintSel = 1; faintPick(1); }
+      return;
+    }
     menu.down = true;
     if (game.state === "title") {
       if (savedRun) {
@@ -1425,6 +1474,8 @@
     } else if (game.state === "options") {
       if (inRect(pos, SLIDER_HIT[0])) { menu.sel = 0; menu.drag = 0; sliderFromX(0, pos.x); }
       else if (inRect(pos, SLIDER_HIT[1])) { menu.sel = 1; menu.drag = 1; sliderFromX(1, pos.x); }
+      else if (inRect(pos, UI.shake, 4)) { menu.sel = 2; setShake(!comfort.shake); sfx("menuConfirm"); }
+      else if (inRect(pos, UI.easy, 4)) { menu.sel = 3; setEasy(!comfort.easy); sfx("menuConfirm"); }
       else if (inRect(pos, UI.back, 6)) { leaveOptions(); sfx("menuBack"); }
     }
   });
@@ -1435,8 +1486,14 @@
       canvas.style.cursor = over && e.pointerType !== "touch" ? "pointer" : "default";
       return;
     }
-    if (game.state !== "title" && game.state !== "pause" && game.state !== "options") return;
+    if (game.state !== "title" && game.state !== "pause" && game.state !== "options" && game.state !== "faint") return;
     const pos = pointerPos(e);
+    if (game.state === "faint") {
+      const onAgain = inRect(pos, UI.faintAgain, 4), onTitle = inRect(pos, UI.faintTitle, 4);
+      if (!menu.down) { if (onAgain) game.faintSel = 0; else if (onTitle) game.faintSel = 1; }
+      canvas.style.cursor = onAgain || onTitle ? "pointer" : "default";
+      return;
+    }
     if (game.state === "title") {
       let hit = false;
       if (savedRun) {
@@ -1455,10 +1512,13 @@
       canvas.style.cursor = i >= 0 ? "pointer" : "default";
     } else {
       if (menu.down && menu.drag >= 0) { sliderFromX(menu.drag, pos.x); return; }
+      const onShake = inRect(pos, UI.shake, 4), onEasy = inRect(pos, UI.easy, 4), onBack = inRect(pos, UI.back, 6);
       if (inRect(pos, SLIDER_HIT[0])) menu.sel = 0;
       else if (inRect(pos, SLIDER_HIT[1])) menu.sel = 1;
-      else if (inRect(pos, UI.back, 6)) menu.sel = 2;
-      canvas.style.cursor = inRect(pos, SLIDER_HIT[0]) || inRect(pos, SLIDER_HIT[1]) || inRect(pos, UI.back, 6) ? "pointer" : "default";
+      else if (onShake) menu.sel = 2;
+      else if (onEasy) menu.sel = 3;
+      else if (onBack) menu.sel = 4;
+      canvas.style.cursor = inRect(pos, SLIDER_HIT[0]) || inRect(pos, SLIDER_HIT[1]) || onShake || onEasy || onBack ? "pointer" : "default";
     }
   });
   function pauseHit(pos) {
@@ -1564,12 +1624,18 @@
     g.fillText("Options", VIEW_W / 2, pn.y + 26);
     drawSlider(g, UI.music, "Music Volume", audio.musicVol, menu.sel === 0);
     drawSlider(g, UI.sfx, "Sound FX Volume", audio.sfxVol, menu.sel === 1);
-    drawButton(g, UI.back, "Back", menu.sel === 2, 13);
+    drawButton(g, UI.shake, "Screen Shake: " + (comfort.shake ? "ON" : "OFF"), menu.sel === 2, 12);
+    drawButton(g, UI.easy, "Easier Mode: " + (comfort.easy ? "ON" : "OFF"), menu.sel === 3, 12);
     g.font = 'bold 9px "Courier New", monospace';
     g.textAlign = "center";
     g.fillStyle = "rgba(207,233,227,0.7)";
-    g.fillText("Up / Down: row    Left / Right: volume    Esc: back", VIEW_W / 2, pn.y + pn.h - 20);
-    g.fillText("Gamepad: A jump  X dash  Y bolt  Start pause", VIEW_W / 2, pn.y + pn.h - 8);
+    g.fillText("Easier Mode gives Kanu 7 hearts instead of 5.", VIEW_W / 2, 230);
+    drawButton(g, UI.back, "Back", menu.sel === 4, 13);
+    g.font = 'bold 9px "Courier New", monospace';
+    g.textAlign = "center";
+    g.fillStyle = "rgba(207,233,227,0.7)";
+    g.fillText("Up / Down: row    Left / Right: change    Enter: select    Esc: back", VIEW_W / 2, pn.y + pn.h - 22);
+    g.fillText("Gamepad: A jump  X dash  Y bolt  Start pause", VIEW_W / 2, pn.y + pn.h - 10);
   }
   function renderTitle(g) {
     const t = game.time;
@@ -1895,11 +1961,44 @@
     game.hp = 0;
     game.hasLightning = false;
     game.state = "faint";
-    game.faintT = 1.5; // short pause on the fainted screen, then back to the start screen
+    game.faintSel = 0; // highlighted choice: Try Again
+    press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
+    press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
+    touchClear();
     sfx("faint");
   }
+  // fainted screen: Try Again or Title (Up / Down and Enter, click, tap or gamepad)
+  function faintPick(choice) {
+    if (choice === 0) { sfx("menuConfirm"); retryLevel(); }
+    else { sfx("menuBack"); returnToTitle(); }
+  }
+  function updateFaint() {
+    if (press.menuUp || press.menuDown) { game.faintSel = 1 - game.faintSel; sfx("menuMove"); }
+    let pick = -1;
+    if (press.confirm || press.jump) pick = game.faintSel; // Enter, Space or gamepad A
+    if (press.back) pick = 1; // Esc: back to the title screen
+    press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
+    press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
+    if (pick >= 0) faintPick(pick);
+  }
+  // Try Again: the same level with a fresh layout and full hearts; gems and abilities are kept
+  function retryLevel(quiet) {
+    press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
+    press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
+    keys.clear();
+    game.hp = game.maxHp;
+    game.hasLightning = false;
+    game.lanternsGone = []; // lanterns come back, the same as Continue from the title screen
+    game.state = "play";
+    canvas.style.cursor = "default";
+    touchClear();
+    stopOutroScore();
+    setMusicPaused(false);
+    if (!quiet) sfx("start");
+    enterLevel(game.level); // fresh random layout for the same level (also writes the save)
+  }
 
-  // leave the run and go back to the start screen (Esc while playing, or after fainting)
+  // leave the run and go back to the start screen (Esc while playing, or the Title choice after fainting)
   function returnToTitle() {
     press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
     press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
@@ -2550,14 +2649,7 @@
       return;
     }
 
-    if (game.state === "faint") {
-      game.faintT -= STEP;
-      const skip = press.confirm || press.back;
-      press.confirm = press.back = false;
-      press.jump = press.dash = press.bolt = false;
-      if (skip || game.faintT <= 0) { returnToTitle(); return; }
-      return;
-    }
+    if (game.state === "faint") { updateFaint(); return; }
     // P or Esc while playing: open the pause screen
     if (press.back || press.pause) { pauseGame(); return; }
 
@@ -4100,14 +4192,20 @@
       g.fillStyle = "rgba(10,8,18,0.72)";
       g.fillRect(0, 0, VIEW_W, VIEW_H);
       g.textAlign = "center";
+      g.textBaseline = "middle";
       g.fillStyle = "#ff9aa5";
       g.font = 'bold 22px "Courier New", monospace';
-      g.fillText("Kanu fainted...", VIEW_W / 2, VIEW_H / 2 - 18);
+      g.fillText("Kanu fainted...", VIEW_W / 2, 100);
       g.fillStyle = "#eafff9";
       g.font = 'bold 11px "Courier New", monospace';
-      g.fillText("Back to the start screen...", VIEW_W / 2, VIEW_H / 2 + 12);
-      g.fillStyle = "#9fb4c9";
-      g.fillText("Press Enter to go now.", VIEW_W / 2, VIEW_H / 2 + 32);
+      g.fillText("Level " + (game.level + 1) + " - " + LEVELS[game.level].name, VIEW_W / 2, 130);
+      drawButton(g, UI.faintAgain, "Try Again", game.faintSel === 0, 15);
+      drawButton(g, UI.faintTitle, "Title", game.faintSel === 1, 13);
+      g.font = 'bold 9px "Courier New", monospace';
+      g.textAlign = "center";
+      g.fillStyle = "rgba(207,233,227,0.75)";
+      g.fillText("Try Again: full hearts, same level, new layout", VIEW_W / 2, 272);
+      g.fillText("Up / Down: choose    Enter or Click: select", VIEW_W / 2, 300);
     }
   }
 
@@ -4579,7 +4677,7 @@
     const cx = Math.round(game.cam.x), cy = Math.round(game.cam.y);
     const t = game.time;
     // screen shake on a hit: short and sharp, dies down in a few frames; world only, HUD stays still
-    const sh = game.shake > 0 ? game.shake / 12 : 0;
+    const sh = comfort.shake && game.shake > 0 ? game.shake / 12 : 0; // Screen Shake can be turned off in Options
     const shx = sh > 0 ? Math.round(Math.sin(t * 83) * 3.2 * sh) : 0;
     const shy = sh > 0 ? Math.round(Math.cos(t * 71) * 2.6 * sh) : 0;
     g.save();
@@ -4694,6 +4792,7 @@
     setMuted, toggleMute, toggleFullscreen, fullscreenAvailable, autoPause, touchPress, touchRelease, touchHit, touchClear,
     HUD_BTN, TOUCH_BTN, touch, get touchMode() { return touchMode; }, set touchMode(v) { touchMode = !!v; },
     pauseGame, resumeGame, restartLevelFromPause, setMusicPaused, startIntro, startFinale, startOutroScore, setMusicTheme,
+    comfort, setShake, setEasy, faint, retryLevel, updateFaint,
     playMusicStep, musicStepDur, MUSIC_VARIANTS,
     get bolts() { return bolts; },
     get spears() { return spears; },
