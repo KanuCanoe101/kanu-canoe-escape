@@ -3569,37 +3569,51 @@
     g.restore();
   }
 
+  // bunny foe: a cream rabbit with long pink-lined ears, a round white tail and big feet.
+  // One pixel per character; the whole sprite turns to face the walking direction.
+  const BUNNY_SPR = [
+    "......WW......WW....",
+    ".....WWWW....WWWW...",
+    ".....WppW....WppW...",
+    ".....WppW....WppW...",
+    ".....WppW....WppW...",
+    ".....WppW....WppW...",
+    ".....WddW....WddW...",
+    ".....WWWW....WWWW...",
+    ".....WWWWWWWWWWWW...",
+    "....sWWWWWWWWWWWWW..",
+    "...sWWWWWWWWWWWWWWW.",
+    "...sWWWWWWWWWWwkWWW.",
+    "...sWWWWWWWWWWkkWWW.",
+    "...sWWWWWWWppWWWWWpp",
+    "...sWWWWWWWWWWWWWWd.",
+    "....sWWWWWWWWWWWWW..",
+    "....WWWWWWWWWWWWWW..",
+    ".wwwWWWWssssssWWWWW.",
+    "wwwwwWWWWWWWWWWWWWWW",
+    "wwwwwWWWWWWWWWWWWWWW",
+    "wwwwwWWWWWWWWWWWWWWW",
+    "...WwwwwwwwWwwwwwwww",
+    "....wwwwwwwWwwwwwwww",
+    "....sssssss.ssssssss",
+  ];
+  const BUNNY_COL = { W: "#f2e9e4", w: "#ffffff", s: "#cdb9b1", p: "#f2a1b5", d: "#d9809a", k: "#1a1218" };
   function drawBunny(g, f) {
     const x = Math.round(f.x), gy = Math.round(f.y);
     const hop = Math.round(Math.abs(Math.sin(f.t * 6)) * 6), yb = gy - hop;
-    const main = "#f2e9e4", shade = "#c9b8b0", pink = "#f2a1b5", ink = "#1a1218";
     g.fillStyle = "rgba(10,8,18,0.28)";
     g.fillRect(x - 6, gy - 1, 12, 2);
-    // feet
-    g.fillStyle = shade;
-    g.fillRect(x - 5, yb - 3, 4, 3);
-    g.fillRect(x + 1, yb - 3, 4, 3);
-    // body + tail
-    blob(g, x, yb - 7, 6, 5, main);
-    g.fillStyle = main;
-    g.fillRect(x - (f.dir >= 0 ? 8 : -6), yb - 8, 3, 3);
-    // long ears (lean toward facing)
-    const ex = f.dir >= 0 ? 2 : -4;
-    g.fillStyle = main;
-    g.fillRect(x - 4 + ex, yb - 24, 3, 11);
-    g.fillRect(x + 1 + ex, yb - 22, 3, 9);
-    g.fillStyle = pink;
-    g.fillRect(x - 3 + ex, yb - 22, 1, 7);
-    g.fillRect(x + 2 + ex, yb - 20, 1, 6);
-    // head
-    blob(g, x, yb - 13, 6, 5, main);
-    g.fillStyle = "#ffffff";
-    g.fillRect(x - 2, yb - 16, 3, 2);
-    // eye + nose
-    g.fillStyle = ink;
-    g.fillRect(x + (f.dir >= 0 ? 1 : -2), yb - 14, 2, 2);
-    g.fillStyle = pink;
-    g.fillRect(x + (f.dir >= 0 ? 4 : -5), yb - 12, 2, 1);
+    const w = BUNNY_SPR[0].length, left = x - Math.round(w / 2), top = yb - BUNNY_SPR.length;
+    const flip = f.dir < 0;
+    for (let r = 0; r < BUNNY_SPR.length; r++) {
+      const row = BUNNY_SPR[r];
+      for (let c = 0; c < w; c++) {
+        const ch = row[c];
+        if (ch === ".") continue;
+        g.fillStyle = BUNNY_COL[ch];
+        g.fillRect(left + (flip ? w - 1 - c : c), top + r, 1, 1);
+      }
+    }
   }
 
   function drawFox(g, f) {
