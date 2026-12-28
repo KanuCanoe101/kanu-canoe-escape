@@ -465,7 +465,9 @@
     optionsFrom: "title", // where the options screen came from: "title" or "pause"
     faintSel: 0, // fainted screen: 0 = Try Again, 1 = Title
     gems: 0, // exit gems collected in this run (one per level)
+    runT: 0, faints: 0, // run timer in seconds (counts while playing, stops in pause) and faints in this run
     finaleT: 0, finaleCue: 0, finaleDark: false, // ending cutscene: timer, sound cue counter, music dimmed flag
+    finaleBoard: false, finaleNewBest: false, finaleBest: 0, // results board: shown, new best this run, best time to show
     introT: 0, introCue: 0, // opening cutscene after Start: timer, sound cue counter
     shake: 0, hitStop: 0, // screen shake strength and freeze frames after Kanu takes a hit
     time: 0,
@@ -1266,16 +1268,36 @@
       if (!s || typeof s !== "object") return null;
       const level = Math.floor(Number(s.level));
       if (!(level >= 0 && level < LEVELS.length)) return null;
-      return { level, gems: clamp(Math.floor(Number(s.gems) || 0), 0, LEVELS.length), hasDash: !!s.hasDash };
+      return { level, gems: clamp(Math.floor(Number(s.gems) || 0), 0, LEVELS.length), hasDash: !!s.hasDash,
+        runT: Math.max(0, Number(s.runT) || 0), faints: Math.max(0, Math.floor(Number(s.faints) || 0)) };
     } catch (e) { return null; }
   }
   function writeSave() {
-    savedRun = { level: clamp(game.level, 0, LEVELS.length - 1), gems: clamp(game.gems, 0, LEVELS.length), hasDash: !!game.hasDash };
+    savedRun = { level: clamp(game.level, 0, LEVELS.length - 1), gems: clamp(game.gems, 0, LEVELS.length), hasDash: !!game.hasDash,
+      runT: Math.round(game.runT * 100) / 100, faints: game.faints };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(savedRun)); } catch (e) {}
   }
   function clearSave() {
     savedRun = null;
     try { if (typeof localStorage.removeItem === "function") localStorage.removeItem(SAVE_KEY); } catch (e) {}
+  }
+
+  // best run time on this device, in seconds; null when the game has not been beaten here yet
+  const BEST_KEY = "kanu_best_time";
+  function readBestTime() {
+    try {
+      const v = parseFloat(localStorage.getItem(BEST_KEY));
+      return isFinite(v) && v >= 0 ? v : null;
+    } catch (e) { return null; }
+  }
+  function writeBestTime(sec) {
+    try { localStorage.setItem(BEST_KEY, String(sec)); } catch (e) {}
+  }
+  // run time as minutes and seconds, e.g. 24:10
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60), r = s % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
   }
 
   function startNewGame(quiet) {
@@ -1285,6 +1307,7 @@
     game.hasDash = false; game.hasLightning = false;
     game.dashTaken = false;
     game.gems = 0;
+    game.runT = 0; game.faints = 0; // a new run starts a fresh timer and faint count
     game.lanternsGone = [];
     game.state = "play";
     canvas.style.cursor = "default";
@@ -1302,6 +1325,7 @@
     game.hasDash = !!savedRun.hasDash; game.dashTaken = !!savedRun.hasDash;
     game.hasLightning = false;
     game.gems = clamp(savedRun.gems | 0, 0, LEVELS.length);
+    game.runT = savedRun.runT || 0; game.faints = savedRun.faints || 0; // the timer and faint count carry on
     game.lanternsGone = [];
     game.state = "play";
     canvas.style.cursor = "default";
@@ -1451,6 +1475,10 @@
       if (fullscreenAvailable() && inRect(pos, HUD_BTN.full, 4)) { toggleFullscreen(); return; }
       if (touchMode && inRect(pos, HUD_BTN.pause, 4)) { pauseGame(); return; }
       if (touchMode) touchPress(e, pos);
+      return;
+    }
+    if (game.state === "finale") {
+      if (game.finaleBoard) press.confirm = true; // a click or tap on the results board returns to the title screen
       return;
     }
     if (game.state === "faint") {
@@ -1887,7 +1915,8 @@
   // plays when the last rainbow gem of the last level is collected:
   // closeup of chibi Kanu -> glows teal -> morphs into his big powered-up form -> big Kanu waves goodbye
   // -> becomes a teal ball of electricity -> shoots up off the screen -> fade to black
-  // -> "Thank you for helping Kanu get home" -> title screen
+  // -> "Thank you for helping Kanu get home" -> results board (time, gems, faints, best time, share line)
+  // -> title screen
   const FIN = {
     zoomEnd: 0.8,      // camera pushes in on Kanu for the closeup
     glowStart: 0.35,   // teal glow starts to build
@@ -1904,7 +1933,7 @@
     fadeEnd: 5.4,
     textStart: 5.3,    // "Thank you for helping Kanu get home" fades in
     textEnd: 6.5,
-    end: 9.5,          // 3 seconds after the text is fully in: back to the start screen
+    boardStart: 7.4,   // the results board (time, gems, faints, best time, share line) fades in
   };
   const FIN_TEXT = "Thank you for helping Kanu get home";
   function startFinale() {
@@ -1912,6 +1941,7 @@
     game.finaleT = 0;
     game.finaleCue = 0;
     game.finaleDark = false;
+    game.finaleBoard = false; game.finaleNewBest = false; game.finaleBest = 0;
     press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
     press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
     keys.clear();
@@ -1929,7 +1959,21 @@
     if (t >= FIN.upStart + 0.2) cue(6, "levelUp");
     if (t >= FIN.fadeStart) cue(7, "heart");
     if (t >= FIN.textStart) cue(8, "chime");
-    if (t >= FIN.end) { clearSave(); returnToTitle(); } // game beaten: the next Start begins a fresh run
+    // the results board: the run is over (no Continue) and the best time stays on this device
+    if (t >= FIN.boardStart && !game.finaleBoard) {
+      game.finaleBoard = true;
+      clearSave(); // game beaten: the next Start begins a fresh run
+      const prev = readBestTime();
+      game.finaleNewBest = prev === null || game.runT < prev;
+      if (game.finaleNewBest) writeBestTime(game.runT);
+      game.finaleBest = game.finaleNewBest ? game.runT : prev;
+      sfx(game.finaleNewBest ? "levelUp" : "menuConfirm");
+    }
+    // Enter, Space, Esc, gamepad A / B or a click on the board goes back to the title screen
+    const leave = game.finaleBoard && (press.confirm || press.jump || press.back);
+    press.jump = press.dash = press.bolt = press.confirm = press.back = press.pause = false;
+    press.menuUp = press.menuDown = press.menuLeft = press.menuRight = false;
+    if (leave) { sfx("menuConfirm"); returnToTitle(); }
   }
 
   // ------------------------------------------------------------------ intro cutscene
@@ -1978,6 +2022,7 @@
 
   function faint() {
     game.hp = 0;
+    game.faints++; // a faint in this run (shown on the end screen)
     game.hasLightning = false;
     game.state = "faint";
     game.faintSel = 0; // highlighted choice: Try Again
@@ -2662,6 +2707,7 @@
     if (game.state === "finale") { updateFinale(); return; }
     if (game.state === "intro") { updateIntro(); return; }
     game.time += STEP;
+    if (game.state === "play") game.runT += STEP; // run timer: stopped in pause, menus, cutscenes and on the faint screen
     if (game.toast) { game.toast.t -= STEP; if (game.toast.t <= 0) game.toast = null; }
     if (game.hintT > 0) game.hintT -= STEP;
     if (game.fade > 0) game.fade = Math.max(0, game.fade - 0.06);
@@ -4692,11 +4738,13 @@
       g.fillStyle = "rgba(0,0,0," + smooth(black).toFixed(3) + ")";
       g.fillRect(0, 0, W, H);
     }
-    // "Thank you for helping Kanu get home" fades into view and stays for 3 seconds
+    // "Thank you for helping Kanu get home" fades into view, fades out, then the results board fades in
+    const tk = clamp((t - FIN.boardStart) / 0.22, 0, 1);
+    const bk = clamp((t - FIN.boardStart - 0.16) / 0.4, 0, 1);
     const ta = clamp((t - FIN.textStart) / (FIN.textEnd - FIN.textStart), 0, 1);
-    if (ta > 0) {
+    if (ta > 0 && tk < 1) {
       g.save();
-      g.globalAlpha = smooth(ta);
+      g.globalAlpha = smooth(ta) * (1 - smooth(tk));
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.shadowColor = "rgba(95,223,195,0.9)";
@@ -4706,6 +4754,82 @@
       g.fillText(FIN_TEXT, W / 2, H / 2);
       g.restore();
     }
+    // results board: total time, gems, faints, best time and a share line
+    if (bk > 0) drawFinaleBoard(g, smooth(bk));
+  }
+
+  // results board after the ending cutscene: the run's total time, rainbow gems, faints, the best time on
+  // this device (with a NEW BEST! tag when this run set it) and a share line with the run time in it
+  function drawFinaleBoard(g, a) {
+    const W = VIEW_W, cx = W / 2;
+    const pn = { x: 150, y: 56, w: 340, h: 240 };
+    g.save();
+    g.globalAlpha = a;
+    g.fillStyle = "rgba(6,5,12,0.62)";
+    g.fillRect(0, 0, W, VIEW_H);
+    g.fillStyle = "#1c1630";
+    g.fillRect(pn.x, pn.y, pn.w, pn.h);
+    g.fillStyle = "#ffd166";
+    g.fillRect(pn.x, pn.y, pn.w, 2); g.fillRect(pn.x, pn.y + pn.h - 2, pn.w, 2);
+    g.fillRect(pn.x, pn.y, 2, pn.h); g.fillRect(pn.x + pn.w - 2, pn.y, 2, pn.h);
+    g.fillStyle = "#a2f4e2";
+    g.fillRect(pn.x + 2, pn.y + 2, pn.w - 4, 1);
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = "#ffe6a6";
+    g.font = 'bold 13px "Courier New", monospace';
+    g.fillText(FIN_TEXT, cx, pn.y + 24);
+    g.fillStyle = "#3c3357";
+    g.fillRect(pn.x + 24, pn.y + 38, pn.w - 48, 1);
+    // stat rows: label on the left, value on the right
+    const rows = [
+      ["Total time", fmtTime(game.runT), 16, "#ffd166"],
+      ["Rainbow gems", game.gems + " / " + LEVELS.length, 11, "#eafff9"],
+      ["Faints", String(game.faints), 11, "#eafff9"],
+      ["Best time", fmtTime(game.finaleBest), 11, "#eafff9"],
+    ];
+    let y = pn.y + 56;
+    for (let i = 0; i < rows.length; i++) {
+      g.font = 'bold 11px "Courier New", monospace';
+      g.textAlign = "left";
+      g.fillStyle = "#cfe9e3";
+      g.fillText(rows[i][0], pn.x + 38, y);
+      g.textAlign = "right";
+      g.font = 'bold ' + rows[i][2] + 'px "Courier New", monospace';
+      g.fillStyle = rows[i][3];
+      g.fillText(rows[i][1], pn.x + pn.w - 38, y);
+      if (i === 3 && game.finaleNewBest) {
+        // gold tag beside the label when this run set a new best time
+        const bw = 64, bx = pn.x + 38 + 66, by = y - 8;
+        g.fillStyle = "#ffd166";
+        g.fillRect(bx, by, bw, 15);
+        g.font = 'bold 9px "Courier New", monospace';
+        g.textAlign = "center";
+        g.fillStyle = "#1a1426";
+        g.fillText("NEW BEST!", bx + bw / 2, y);
+      }
+      y += i === 0 ? 24 : 21;
+    }
+    g.fillStyle = "#3c3357";
+    g.fillRect(pn.x + 24, pn.y + 134, pn.w - 48, 1);
+    // share line
+    g.textAlign = "center";
+    g.fillStyle = "#5fdfc3";
+    g.font = 'bold 9px "Courier New", monospace';
+    g.fillText("SHARE THIS", cx, pn.y + 147);
+    const box = { x: 160, y: pn.y + 156, w: 320, h: 26 };
+    g.fillStyle = "#120e20";
+    g.fillRect(box.x, box.y, box.w, box.h);
+    g.fillStyle = "#5fdfc3";
+    g.fillRect(box.x, box.y, box.w, 1); g.fillRect(box.x, box.y + box.h - 1, box.w, 1);
+    g.fillRect(box.x, box.y, 1, box.h); g.fillRect(box.x + box.w - 1, box.y, 1, box.h);
+    g.fillStyle = "#eafff9";
+    g.font = 'bold 11px "Courier New", monospace';
+    g.fillText("I got Kanu home in " + fmtTime(game.runT) + ". Can you beat it?", cx, box.y + 14);
+    g.fillStyle = "rgba(207,233,227,0.75)";
+    g.font = 'bold 9px "Courier New", monospace';
+    g.fillText("Press Enter or click to return to the title screen", cx, pn.y + pn.h - 22);
+    g.restore();
   }
 
   // ------------------------------------------------------------------ render
@@ -4835,6 +4959,7 @@
     HUD_BTN, TOUCH_BTN, touch, get touchMode() { return touchMode; }, set touchMode(v) { touchMode = !!v; },
     pauseGame, resumeGame, restartLevelFromPause, setMusicPaused, startIntro, startFinale, startOutroScore, setMusicTheme,
     comfort, setShake, setEasy, faint, retryLevel, updateFaint,
+    FIN, fmtTime, readBestTime, writeBestTime, drawFinaleBoard, returnToTitle,
     playMusicStep, musicStepDur, MUSIC_VARIANTS,
     get bolts() { return bolts; },
     get spears() { return spears; },
