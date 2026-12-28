@@ -1,0 +1,48 @@
+# Publishes the game at https://kanucanoe101.github.io/kanu-canoe-escape/
+# The game lives in the project that publishes https://kanu-game-xel4f8.freebuff.site.
+# This job copies its small files and deploys them to GitHub Pages.
+name: Publish the game to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Copy the game files
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          base="https://kanu-game-xel4f8.freebuff.site"
+          for f in index.html game.js favicon.png card.png kanu_big_pixel.png \
+                   kanu_idle.png kanu_idle_side.png kanu_walk.png kanu_walk_side.png \
+                   kanu_jump.png kanu_jump_side.png kanu_fall.png kanu_fall_side.png \
+                   kanu_land.png kanu_land_side.png kanu_hurt.png kanu_hurt_side.png \
+                   boss_slime_king.png boss_boulder_golem.png boss_storm_owl.png; do
+            curl -fsSL "$base/$f" -o "site/$f"
+          done
+          # point the link-preview card at this GitHub Pages address instead of the original host
+          sed -i 's#https://kanu-game-xel4f8\.freebuff\.site/#https://kanucanoe101.github.io/kanu-canoe-escape/#g' site/index.html
+          grep -n "og:image" site/index.html
+          ls -l site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
